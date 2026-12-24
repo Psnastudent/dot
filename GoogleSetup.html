@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="x-dns-prefetch-control" content="off">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <base target="_blank">
+  <title>Connect Google accounts · Dot</title>
+  <style>
+    :root { --ink:#1E2031; --accent:#6744D9; --wash:#F7F7FC; --line:#E5E3F1; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--wash); color:var(--ink); font:16px/1.6 "Segoe UI",sans-serif; }
+    main { width:min(800px,94%); margin:0 auto; padding:44px 0 60px; }
+    header { padding:0 5% 24px; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:22px; }
+    .orb { position:relative; width:38px; height:38px; border-radius:50%; box-shadow:0 3px 8px #6744D930;
+      background:radial-gradient(ellipse at 34% 22%,#ADF3FF,#809AFF 22%,#7054F8 48%,#4427BB 76%,#CAA1FF); }
+    .orb::before,.orb::after { content:""; position:absolute; top:14px; left:12px; height:10px; width:4px;
+      border-radius:4px; background:white; }
+    .orb::after { left:22px; }
+    h1,h2 { margin:0; line-height:1.2; letter-spacing:-.02em; }
+    h1 { margin-top:16px; font-size:clamp(30px,5vw,42px); }
+    h2 { font-size:21px; }
+    p { margin:9px 0 0; }
+    header p,footer { color:#595B72; }
+    a { color:var(--accent); text-underline-offset:.17em; font-weight:600; }
+    a:hover { color:#4223AC; }
+    a:focus-visible,summary:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+    article,aside { background:white; border:1px solid var(--line); border-radius:22px;
+      box-shadow:0 6px 22px #33215A06; padding:0 5%; }
+    section { position:relative; padding:26px 0 26px 50px; }
+    section+section,details+details { border-top:1px solid var(--line); }
+    .number { position:absolute; top:22px; left:0; display:grid; place-items:center; width:34px; height:34px;
+      border-radius:50%; color:var(--accent); background:#EFEBFF; font-weight:700; }
+    .links { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; }
+    .links a { border:1px solid #DAD2FC; background:#F8F6FF; border-radius:9px; text-decoration:none;
+      padding:6px 12px; font-size:15px; }
+    .links a:hover { background:#EFEBFF; }
+    .links a::after { content:" ↗"; }
+    .note { background:var(--wash); border-radius:10px; padding:12px 16px; font-size:15px; margin:14px 0 0; }
+    dl { display:grid; grid-template-columns:auto 1fr; gap:7px 16px; margin:14px 0; font-size:14px; }
+    dt { font-weight:600; }
+    dd { margin:0; min-width:0; }
+    code { font:14px/1.5 Consolas,monospace; overflow-wrap:anywhere; color:#49368B; user-select:all; }
+    aside { margin-top:18px; }
+    details { padding:16px 0; }
+    summary { cursor:pointer; font-size:17px; font-weight:600; }
+    details[open] summary { color:var(--accent); }
+    footer { padding:18px 5% 0; font-size:14px; }
+    @media(max-width:600px) {
+      main { padding-top:22px; }
+      section { padding:22px 0; }
+      section h2 { padding:3px 0 3px 43px; }
+      .number { top:21px; }
+      dl { grid-template-columns:1fr; gap:1px; }
+      dd { margin-bottom:6px; }
+    }
+    @media print {
+      body { background:white; font-size:11pt; }
+      main { width:100%; padding:0; }
+      section,details { break-inside:avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><span class="orb" aria-hidden="true"></span>Dot</div>
+      <h1>Sign in with Google</h1>
+      <p>Google is optional. Leave <strong>Enable Google online</strong> off to use Dot locally.
+        Signing in verifies your email. Choose separately whether Dot can read data, send Gmail or create Calendar events.</p>
+      <p>Set up a Google Desktop app once for all your accounts. Already have the JSON file?
+        <a href="#signin" target="_self">Go to step 4</a>.</p>
+      <p class="note"><strong>Stop screen sharing before opening Google.</strong> Dot’s private mode only covers Dot’s own windows.
+        This guide works offline. Google links open in your browser.</p>
+    </header>
+    <article aria-label="Google setup steps">
+      <section>
+        <span class="number">1</span>
+        <h2>Choose one project for your accounts</h2>
+        <p><a href="https://console.cloud.google.com/projectcreate">Create a Google Cloud project</a>
+          or choose an existing one. Keep that project selected.
+          Open <a href="https://console.cloud.google.com/auth/branding">Branding</a> and click <strong>Get started</strong>
+          if prompted. Enter an app name you’ll recognize, such as <strong>Dot</strong>, and your support and contact emails.
+          Choose <strong>External</strong> for multiple personal accounts. Review the terms and create the app.</p>
+        <p>In <a href="https://console.cloud.google.com/auth/audience">Audience</a>, keep <strong>Testing</strong> selected.
+          Under <strong>Test users</strong>, click <strong>Add users</strong>. Save every address you want to connect, including your own.</p>
+      </section>
+      <section>
+        <span class="number">2</span>
+        <h2>Set up email verification</h2>
+        <p>Open <a href="https://console.cloud.google.com/auth/scopes">Data Access</a> and select
+          <strong>Add or remove scopes</strong>. Select <code>openid</code> and <code>email</code>
+          (shown as <code>userinfo.email</code>). Update and save. No service APIs are needed for sign-in alone.</p>
+      </section>
+      <section>
+        <span class="number">3</span>
+        <h2>Save your Desktop app JSON</h2>
+        <p>Go to <a href="https://console.cloud.google.com/auth/clients">Clients</a> and click <strong>Create client</strong>.
+          Choose <strong>Desktop app</strong>, name it and click <strong>Create</strong>. Download the JSON to your D drive while the dialog is open.
+          Keep this file private. Never paste its contents into chat.</p>
+      </section>
+      <section id="signin">
+        <span class="number">4</span>
+        <h2>Sign in from Dot</h2>
+        <p>Open <strong>Settings → Google</strong> and turn on <strong>Enable Google online</strong>.
+          Below the sign-in form, look for <strong>Setup guide</strong> and <strong>Import JSON</strong>.
+          Click <strong>Import JSON</strong> once and select the Desktop app file from step 3.
+          Until you do, both sign-in buttons simply point you to this setup.</p>
+        <p>Below the form, select only the permissions you need. Leave all three unchecked for sign-in only.
+          Then choose how to sign in with Google.</p>
+        <ul>
+          <li><strong>Continue with Google</strong> lets you choose an account in the browser. Dot ignores anything in the Email field.</li>
+          <li>To prefill Google’s sign-in page, type your primary address in <strong>Email</strong>.
+            Click <strong>Continue with email</strong> or press <strong>Enter</strong> in the field.
+            After you approve, Dot includes the address in Google’s sign-in URL. It may appear in browser history.</li>
+        </ul>
+        <p>For either option, review the requested access in Dot and click <strong>Approve</strong> to open Google in your browser.</p>
+        <p>Use your password, passkey or verification code only on <code>accounts.google.com</code>. Dot never asks for them.
+          Check the app name and permissions on Google’s page before allowing access. Return to Dot and check the address and
+          permissions listed under Google. Repeat for each additional account.</p>
+        <p class="note">Each successful sign-in replaces Dot’s previous access for that address. Select all the permissions
+          you want to keep, including read access for Google routines.</p>
+      </section>
+      <section>
+        <span class="number">5</span>
+        <h2>Optional · Read Google services</h2>
+        <p>For Google briefings and routines, open the services you want in your project and click <strong>Enable</strong>.</p>
+        <div class="links">
+          <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com">Gmail</a>
+          <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">Calendar</a>
+          <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Drive</a>
+          <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com">Tasks</a>
+        </div>
+        <p>In <a href="https://console.cloud.google.com/auth/scopes">Data Access</a>, add the corresponding read-only scopes.</p>
+        <dl>
+          <dt>Gmail</dt><dd><code>https://www.googleapis.com/auth/gmail.readonly</code></dd>
+          <dt>Calendar</dt><dd><code>https://www.googleapis.com/auth/calendar.events.owned.readonly</code></dd>
+          <dt>Drive</dt><dd><code>https://www.googleapis.com/auth/drive.metadata.readonly</code></dd>
+          <dt>Tasks</dt><dd><code>https://www.googleapis.com/auth/tasks.readonly</code></dd>
+        </dl>
+        <p>In Dot, check <strong>Include read-only services</strong> below the form and sign in again using either option in step 4.
+          Dot requests all four services in this mode.
+          Approve at least one when Google offers individual choices.</p>
+        <p>
+          Gmail’s read permission covers message contents. Dot uses it for
+          <a href="https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list">mail search</a>
+          and fetches only senders and subjects. It also shows today’s primary calendar, Drive filenames and open tasks.</p>
+        <p><strong>Use for chat and new routines</strong> defaults to all accounts with read access.
+          Choose one address to narrow it. Try “Show my briefing every weekday at 9 am.” Keep Dot open and Google online for scheduled runs.</p>
+        <p class="note">In External testing, refresh tokens for the optional services
+          <a href="https://developers.google.com/identity/protocols/oauth2#expiration">expire after seven days</a>.
+          Sign in again with your chosen permissions to keep routines running.</p>
+      </section>
+      <section>
+        <span class="number">6</span>
+        <h2>Optional · Send Gmail or create events</h2>
+        <p>Enable the corresponding API in step 5. In <a href="https://console.cloud.google.com/auth/scopes">Data Access</a>,
+          add the scopes you need. You can skip the read-only scopes if you only want to send mail or create events.</p>
+        <dl>
+          <dt>Send Gmail</dt><dd><code>https://www.googleapis.com/auth/gmail.send</code></dd>
+          <dt>Create events</dt><dd><code>https://www.googleapis.com/auth/calendar.events.owned</code></dd>
+        </dl>
+        <p>In Dot’s Google settings, choose <strong>Allow sending Gmail</strong>, <strong>Allow creating Calendar events</strong>
+          or both. Leave <strong>Include read-only services</strong> off if you only need these two actions.
+          Select any other permissions you want to keep.
+          Sign in again using either option in step 4 and review Google’s consent page.
+          Google’s <a href="https://developers.google.com/workspace/calendar/api/auth">event permission</a>
+          includes viewing, changing and deleting events on calendars you own.
+          Dot only uses this permission to create private events on your primary calendar.</p>
+        <p>For <a href="https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send">Gmail</a>,
+          choose <strong>Write email</strong>. Select a sender and enter one recipient address and a subject.
+          Choose <strong>Draft locally from subject</strong> to have Dot write a message on this PC. Edit the draft,
+          or write your own message. Use <strong>+ Attachment</strong> for up to five local files totalling 8 MB.
+          Choose <strong>Review email</strong> and check the sender, recipient, subject, attachment names and sizes,
+          and full message. A draft stays on this PC until you choose <strong>Approve</strong>.</p>
+        <p>For <a href="https://developers.google.com/workspace/calendar/api/v3/reference/events/insert">Calendar</a>,
+          choose <strong>New event</strong>. Select the account, enter a title, a future start time such as
+          “tomorrow at 9 am” and a duration in minutes. Times use <strong>Asia/Kolkata (IST, UTC+05:30)</strong>,
+          even if your computer uses another time zone. Leave guests blank for a personal event, or separate guest
+          addresses with commas. Choose <strong>Review event</strong> to check the title, date, times and guest list.
+          Approving an event with guests asks Google to email invitations.</p>
+        <p class="note">Choose <strong>Approve</strong> in the review to submit, or <strong>Cancel</strong> to edit.
+          Dot requires a new approval for every send or event. If a request is interrupted after you approve,
+          check Sent or Calendar before retrying to avoid duplicates.</p>
+      </section>
+      <section>
+        <span class="number">7</span>
+        <h2>Test your connection</h2>
+        <p>For sign-in alone, look for your verified email and <strong>Sign-in only</strong> under Google in Dot.
+          The following tests are optional and require the matching permissions from step 6.</p>
+        <p>Choose <strong>Write email → To myself</strong>. Enter “Dot test” as the subject and a brief message.
+          Choose <strong>Review email</strong>, verify your address and choose <strong>Approve</strong>.
+          Check your Gmail Sent folder and inbox.</p>
+        <p>Choose <strong>New event → Test event</strong>. Dot fills in a 15-minute event for tomorrow at
+          10 am IST with no guests. Choose <strong>Review event</strong> and check the date and time before choosing
+          <strong>Approve</strong>. Look for “Dot test” on your primary Google Calendar.</p>
+      </section>
+    </article>
+    <aside aria-label="Privacy and help">
+      <details open>
+        <summary>Privacy and disconnecting</summary>
+        <p>Dot clears the <strong>Email</strong> field when sign-in succeeds or you turn Google off.
+          For sign-in alone, Dot saves your verified address and Google account ID, then discards the sign-in tokens.</p>
+        <p>Google sign-in and service requests use the internet. Google receives searches you ask Dot to run.
+          Google also receives the email, attachments or event details you approve. Dot keeps drafts in memory.
+          The activity log records actions such as an approved send without the email body or file contents.
+          Windows Credential Manager stores the client secret and account refresh tokens on this PC.
+          Dot encrypts account details, routine settings and scheduled results for your Windows profile.</p>
+        <p>Turn off <strong>Enable Google online</strong> to stop Google requests from Dot.
+          To return an account to email verification only, sign in again with all three service options unchecked.
+          Disconnect an account to remove its local sign-in. To revoke Google’s permission too,
+          open <a href="https://myaccount.google.com/connections">Google Account connections</a> for that account,
+          choose your app and remove access. Review any routines using that address.</p>
+      </details>
+      <details>
+        <summary>Sign-in or a service isn’t working</summary>
+        <p><strong>Different address?</strong> When you use <strong>Continue with email</strong>, Dot checks that Google’s verified
+          email matches the address you entered. If you used an alias, choose <strong>Continue with Google</strong>
+          to pick your account on Google’s page.</p>
+        <p><strong>Access blocked?</strong> Check your selected test address and
+          <a href="https://support.google.com/cloud/answer/15549945?hl=en">audience settings</a>.
+          Personal mode allows only the creator. A work or school administrator may restrict access.
+          Stop if the app or requested permissions look unfamiliar.</p>
+        <p><strong>Wrong JSON or redirect error?</strong> Check the project and
+          <a href="https://developers.google.com/identity/protocols/oauth2/native-app">Desktop app client type</a>.
+          Create a new desktop client if you lost the download. Disconnect existing accounts before switching client IDs.</p>
+        <p><strong>Missing results?</strong> Check that Google is enabled in Dot. Confirm the selected account,
+          enable the API in the same project and repeat step 5. Drive searches match the beginning of a filename.</p>
+      </details>
+    </aside>
+    <footer>
+      Google’s guides cover <a href="https://developers.google.com/workspace/guides/configure-oauth-consent">consent and scopes</a>
+      and <a href="https://developers.google.com/workspace/guides/create-credentials">creating credentials</a>.
+      Links open in a new tab.
+    </footer>
+  </main>
+</body>
+</html>

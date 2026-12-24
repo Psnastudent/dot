@@ -1,0 +1,329 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using NAudio.Wave;
+using Whisper.net;
+
+namespace Dot.Skydive;
+
+/// <summary>Local Whisper.net speech recognizer + NAudio VAD capture tuned for Core i3 CPUs.</summary>
+internal sealed class WhisperSpeechEngine : IDisposable
+{
+    internal const string DefaultPrompt =
+        "Dot, Skydive, Open Chrome, Close Chrome, Open profile, Go to WhatsApp, Message, Send, Click, Play, Spotify, Gmail, Claude, ChatGPT, Antigravity.";
+
+    internal static string BuildContextPrompt(IReadOnlyDictionary<string, string>? contacts, IEnumerable<string>? visibleLabels)
+    {
+        var sb = new StringBuilder(DefaultPrompt);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // User-taught names take priority even when the contact list is long.
+        if (visibleLabels != null)
+        {
+            foreach (string raw in visibleLabels)
+            {
+                string clean = (raw ?? "").Trim();
+                if (clean.StartsWith("Open ", StringComparison.OrdinalIgnoreCase) &&
+                    clean.EndsWith(" profile", StringComparison.OrdinalIgnoreCase))
+                    clean = clean[5..^8].Trim();
+                if (!SkydiveSettings.IsName(clean) || !seen.Add(clean)) continue;
+                if (sb.Length + clean.Length + 2 > 260) break;
+                sb.Append(", ").Append(clean);
+            }
+        }
+
+        if (contacts != null)
+        {
+            foreach (string key in contacts.Keys)
+            {
+                string clean = (key ?? "").Trim();
+                if (!SkydiveSettings.IsName(clean) || !seen.Add(clean)) continue;
+                if (sb.Length + clean.Length + 2 > 260) break;
+                sb.Append(", ").Append(clean);
+            }
+        }
+        return sb.ToString();
+    }
+
+    internal const string BaseEnQ5Url =
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin";
+
+    internal const long MinimumValidModelBytes = 25_000_000;
+
+    private readonly string explicitPath;
+    private readonly SemaphoreSlim modelGate = new(1, 1);
+    private WhisperFactory? factory;
+    private string? loadedPath;
+    private bool disposed;
+
+    internal WhisperSpeechEngine(string? modelPath = null)
+    {
+        explicitPath = modelPath ?? "";
+    }
+
+    internal string ModelPath => !string.IsNullOrEmpty(explicitPath)
+        ? explicitPath
+        : ResolveModelPath(SkydiveSettings.DefaultWhisperModel);
+
+    internal bool IsModelReady => IsValidModelFile(ModelPath);
+
+    internal static bool IsValidModelFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) && new FileInfo(path).Length >= MinimumValidModelBytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    internal static string ResolveModelPath(string modelName)
+    {
+        string safeName = Path.GetFileName(string.IsNullOrWhiteSpace(modelName)
+            ? SkydiveSettings.DefaultWhisperModel
+            : modelName.Trim());
+
+        string localModels = Path.Combine(AppContext.BaseDirectory, "models", safeName);
+        if (IsValidModelFile(localModels)) return localModels;
+
+        string repoModels = Path.Combine(@"D:\wt\Dot\models", safeName);
+        if (IsValidModelFile(repoModels)) return repoModels;
+
+        return Directory.Exists(@"D:\wt\Dot") ? repoModels : localModels;
+    }
+
+    internal static async Task EnsureModelDownloadedAsync(string? targetPath = null,
+        IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        string dest = string.IsNullOrWhiteSpace(targetPath)
+            ? ResolveModelPath(SkydiveSettings.DefaultWhisperModel)
+            : targetPath;
+        if (IsValidModelFile(dest))
+        {
+            progress?.Report(1.0);
+            return;
+        }
+
+        string dir = Path.GetDirectoryName(Path.GetFullPath(dest))!;
+        Directory.CreateDirectory(dir);
+        string tmp = dest + ".downloading";
+        if (File.Exists(tmp)) File.Delete(tmp);
+
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler
+            {
+                AllowAutoRedirect = true,
+                UseCookies = false
+            }) { Timeout = TimeSpan.FromMinutes(10) };
+
+            using var response = await http.GetAsync(BaseEnQ5Url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            long? total = response.Content.Headers.ContentLength;
+
+            await using (var remote = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var file = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                var buffer = new byte[65536];
+                long written = 0;
+                while (true)
+                {
+                    int read = await remote.ReadAsync(buffer, ct).ConfigureAwait(false);
+                    if (read == 0) break;
+                    await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    written += read;
+                    if (total is > 0) progress?.Report(Math.Clamp((double)written / total.Value, 0, 0.99));
+                }
+            }
+
+            if (!IsValidModelFile(tmp))
+                throw new InvalidOperationException("Downloaded Whisper model was incomplete.");
+
+            File.Move(tmp, dest, overwrite: true);
+            progress?.Report(1.0);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
+        }
+    }
+
+    internal async Task<float[]> CaptureUtteranceAsync(Action? ready, Action<int>? level,
+        TimeSpan initialSilenceTimeout, CancellationToken ct, int focusMode = 1)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ct.ThrowIfCancellationRequested();
+
+        var frames = Channel.CreateBounded<byte[]>(32);
+        using var mic = new WaveInEvent
+        {
+            WaveFormat = new WaveFormat(16_000, 16, 1),
+            BufferMilliseconds = 40,
+            NumberOfBuffers = 4
+        };
+        mic.DataAvailable += (_, e) =>
+        {
+            if (e.BytesRecorded <= 0) return;
+            var copy = new byte[e.BytesRecorded];
+            Buffer.BlockCopy(e.Buffer, 0, copy, 0, e.BytesRecorded);
+            frames.Writer.TryWrite(copy);
+        };
+        mic.RecordingStopped += (_, e) => frames.Writer.TryComplete(e.Exception);
+
+        var vad = new VadSegmenter(sampleRate: 16_000, preRollFrames: 12, endSilenceMs: 850, maxSeconds: 25, focusMode: focusMode);
+        long startTick = Environment.TickCount64;
+        long timeoutMs = (long)Math.Max(3000, initialSilenceTimeout.TotalMilliseconds);
+        long nextLevelTick = 0;
+        bool heardSpeech = false;
+
+        try
+        {
+            mic.StartRecording();
+            ready?.Invoke();
+
+            await foreach (var raw in frames.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            {
+                ct.ThrowIfCancellationRequested();
+                var samples = MemoryMarshal.Cast<byte, short>(raw.AsSpan());
+                long now = Environment.TickCount64;
+                if (now >= nextLevelTick)
+                {
+                    nextLevelTick = now + 70;
+                    level?.Invoke(vad.ComputeFocusedLevelPercent(samples));
+                }
+
+                var state = vad.Accept(samples);
+                if (state == VadState.Speaking) heardSpeech = true;
+                if (state == VadState.Completed)
+                    return vad.TakeFloat32();
+
+                if (!heardSpeech && now - startTick > timeoutMs)
+                    return [];
+            }
+            return heardSpeech ? vad.TakeFloat32() : [];
+        }
+        finally
+        {
+            frames.Writer.TryComplete();
+            try { mic.StopRecording(); } catch { /* ignore stop errors during teardown */ }
+        }
+    }
+
+    internal async Task<string> TranscribeAsync(float[] samples16k, string? promptHint, CancellationToken ct)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ct.ThrowIfCancellationRequested();
+        if (samples16k.Length < 1600) return "";
+
+        string path = ModelPath;
+        if (!IsValidModelFile(path))
+            throw new InvalidOperationException(
+                "Skydive Whisper model is not downloaded yet. Click Download Voice Model in Skydive (59 MB).");
+
+        await modelGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (factory == null || !string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                factory?.Dispose();
+                factory = WhisperFactory.FromPath(path);
+                loadedPath = path;
+            }
+
+            int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 4);
+            var builder = factory.CreateBuilder()
+                .WithLanguage("en")
+                .WithThreads(threads)
+                .WithNoContext()
+                .WithSingleSegment()
+                .WithTemperature(0.0f)
+                .WithProbabilities()
+                .WithNoSpeechThreshold(0.45f)
+                .WithLogProbThreshold(-0.90f)
+                .WithPrompt(string.IsNullOrWhiteSpace(promptHint) ? DefaultPrompt : promptHint);
+
+            await using var processor = builder.Build();
+            var sb = new StringBuilder();
+            await foreach (var seg in processor.ProcessAsync(samples16k, ct).ConfigureAwait(false))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(seg.Text)) continue;
+                if (IsLikelyNoiseHallucination(seg.Text, seg.Probability, seg.NoSpeechProbability)) continue;
+                if (sb.Length > 0) sb.Append(' ');
+                sb.Append(seg.Text.Trim());
+            }
+            return CleanTranscript(sb.ToString());
+        }
+        finally
+        {
+            modelGate.Release();
+        }
+    }
+
+    internal static bool IsLikelyNoiseHallucination(string rawText, float probability, float noSpeechProbability)
+    {
+        string text = CleanTranscript(rawText);
+        if (text.Length == 0) return true;
+        if (noSpeechProbability > 0.65f || probability < 0.25f) return true;
+
+        string lower = text.TrimEnd('.', '!', '?', ',').Trim().ToLowerInvariant();
+        if (lower is "thank you" or "thanks for watching" or "thank you for watching"
+            or "you" or "bye" or "bye bye" or "mbc" or "subtitles by")
+        {
+            return probability < 0.65f || noSpeechProbability > 0.35f;
+        }
+        return false;
+    }
+
+    internal static string CleanTranscript(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string cleaned = Regex.Replace(raw, @"\[[^\]]+\]|\((?:music|silence|applause|laughter|noise)[^)]*\)", "",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
+        return cleaned;
+    }
+
+    internal void UnloadModel()
+    {
+        if (!modelGate.Wait(0)) return;
+        try
+        {
+            factory?.Dispose();
+            factory = null;
+            loadedPath = null;
+        }
+        finally
+        {
+            modelGate.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        if (modelGate.Wait(TimeSpan.FromSeconds(2)))
+        {
+            try
+            {
+                factory?.Dispose();
+                factory = null;
+            }
+            finally
+            {
+                modelGate.Release();
+            }
+        }
+        modelGate.Dispose();
+    }
+}

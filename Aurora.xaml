@@ -1,0 +1,180 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Stretch="Uniform">
+  <Canvas Width="200" Height="200">
+    <Canvas.Clip>
+      <EllipseGeometry Center="100,100" RadiusX="100" RadiusY="100"/>
+    </Canvas.Clip>
+
+    <Ellipse Width="200" Height="200">
+      <Ellipse.Fill>
+        <RadialGradientBrush Center=".48,.43" GradientOrigin=".43,.39" RadiusX=".59" RadiusY=".61">
+          <GradientStop Color="#13114F" Offset="0"/>
+          <GradientStop Color="#1B1877" Offset=".43"/>
+          <GradientStop Color="#4B2DDA" Offset=".72"/>
+          <GradientStop Color="#887CFF" Offset=".92"/>
+          <GradientStop Color="#D3C1FF" Offset="1"/>
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+    <Ellipse Width="200" Height="200">
+      <Ellipse.Fill>
+        <RadialGradientBrush Center=".14,.26" GradientOrigin=".14,.26" RadiusX=".6" RadiusY=".48">
+          <GradientStop Color="#76FFF9" Offset="0"/>
+          <GradientStop Color="#0ACBFF" Offset=".32"/>
+          <GradientStop Color="#922765FF" Offset=".67"/>
+          <GradientStop Color="#002537FF" Offset="1"/>
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+    <Ellipse Width="200" Height="200">
+      <Ellipse.Fill>
+        <RadialGradientBrush Center=".92,.58" GradientOrigin=".92,.58" RadiusX=".53" RadiusY=".63">
+          <GradientStop Color="#FF8BB4" Offset=".05"/>
+          <GradientStop Color="#FF309F" Offset=".29"/>
+          <GradientStop Color="#B4981DFF" Offset=".67"/>
+          <GradientStop Color="#005D1AFF" Offset="1"/>
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+    <Ellipse Width="200" Height="200">
+      <Ellipse.Fill>
+        <RadialGradientBrush Center=".39,1" GradientOrigin=".39,1" RadiusX=".5" RadiusY=".54">
+          <GradientStop Color="#9CFFFF" Offset="0"/>
+          <GradientStop Color="#02D5FC" Offset=".23"/>
+          <GradientStop Color="#3843FF" Offset=".65"/>
+          <GradientStop Color="#002424D9" Offset="1"/>
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+
+    <!-- Back edge of the folded violet veil. -->
+    <Path Data="M -4,113 C 25,148 50,110 81,51 C 122,-26 201,38 208,129 C 146,15 120,68 98,113 C 68,186 19,188 -4,113 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint=".24,1" EndPoint=".69,0">
+          <GradientStop Color="#001A22FF" Offset="0"/>
+          <GradientStop Color="#E11C0B83" Offset=".36"/>
+          <GradientStop Color="#B63424EB" Offset=".67"/>
+          <GradientStop Color="#E89D59FF" Offset="1"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+    <Path Data="M 3,109 C 19,39 57,12 90,56 C 127,105 137,179 201,100 C 155,195 112,141 81,86 C 49,29 24,57 3,109 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint=".25,.02" EndPoint=".74,.86">
+          <GradientStop Color="#D084FFFF" Offset="0"/>
+          <GradientStop Color="#8300AFF9" Offset=".31"/>
+          <GradientStop Color="#B44B46E9" Offset=".65"/>
+          <GradientStop Color="#29FD77FF" Offset="1"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+    <Path Data="M -8,55 C 33,167 66,144 95,90 C 128,28 171,17 204,112 C 166,54 148,93 120,134 C 78,196 11,176 -8,55 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint=".23,.86" EndPoint=".81,.13">
+          <GradientStop Color="#A04E1CD9" Offset="0"/>
+          <GradientStop Color="#CB7815F5" Offset=".22"/>
+          <GradientStop Color="#F9FFBDFC" Offset=".54"/>
+          <GradientStop Color="#FF219E" Offset=".83"/>
+          <GradientStop Color="#FF9F95" Offset="1"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+    <Path Data="M 5,88 C 38,155 68,138 95,90 C 128,28 170,17 201,104 C 162,41 138,73 109,110 C 72,160 30,167 5,88 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint=".12,.86" EndPoint=".89,.14">
+          <GradientStop Color="#054022E5" Offset="0"/>
+          <GradientStop Color="#E8945DFF" Offset=".22"/>
+          <GradientStop Color="#FCFFEDFD" Offset=".55"/>
+          <GradientStop Color="#EDFF7CB9" Offset=".79"/>
+          <GradientStop Color="#DDFFE191" Offset="1"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+    <Path Data="M -5,130 C 22,28 68,33 103,98 C 130,148 165,168 205,58 C 178,207 125,209 85,129 C 60,79 38,59 -5,130 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint=".13,.18" EndPoint=".83,.82">
+          <GradientStop Color="#FFFFFF" Offset="0"/>
+          <GradientStop Color="#2CFAFF" Offset=".23"/>
+          <GradientStop Color="#EFF3FFFF" Offset=".48"/>
+          <GradientStop Color="#BE67ABFF" Offset=".73"/>
+          <GradientStop Color="#070016EF" Offset=".93"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+    <Path Data="M -2,126 C 28,45 65,54 95,114 C 129,182 182,189 204,64 C 155,212 118,131 98,94 C 61,25 16,50 -2,126 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint=".18,.32" EndPoint=".8,.73">
+          <GradientStop Color="#A70070FF" Offset="0"/>
+          <GradientStop Color="#DB35D5FF" Offset=".25"/>
+          <GradientStop Color="#BDFFF6F2" Offset=".55"/>
+          <GradientStop Color="#8FE9BEFF" Offset=".82"/>
+          <GradientStop Color="#00FF81CE" Offset=".97"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+
+    <!-- Filaments fade into the glass at either end. -->
+    <Path Data="M 2,143 C 11,57 61,37 93,100 C 119,152 154,191 194,116 M 29,69 C 87,15 118,231 183,111 M 1,97 C 42,-12 85,44 107,94">
+      <Path.Stroke>
+        <LinearGradientBrush StartPoint=".05,.27" EndPoint=".93,.67">
+          <GradientStop Color="#00D8FEFF" Offset="0"/>
+          <GradientStop Color="#CA9FFFFF" Offset=".19"/>
+          <GradientStop Color="#FAE7FFFF" Offset=".53"/>
+          <GradientStop Color="#DAD4FFFF" Offset=".76"/>
+          <GradientStop Color="#00CEFFFF" Offset="1"/>
+        </LinearGradientBrush>
+      </Path.Stroke>
+    </Path>
+    <Path StrokeThickness="1.35" Data="M 10,97 C 58,238 132,-32 200,97 M 3,122 C 41,177 80,119 101,88 C 124,53 152,19 184,45 M 48,160 C 113,200 133,50 188,88">
+      <Path.Stroke>
+        <LinearGradientBrush StartPoint=".09,.8" EndPoint=".87,.14">
+          <GradientStop Color="#00FFE0F8" Offset="0"/>
+          <GradientStop Color="#B3E2D0FF" Offset=".33"/>
+          <GradientStop Color="#EEFFF2E5" Offset=".62"/>
+          <GradientStop Color="#56FFD1FF" Offset=".9"/>
+          <GradientStop Color="#00FFFFE2" Offset="1"/>
+        </LinearGradientBrush>
+      </Path.Stroke>
+    </Path>
+
+    <Ellipse Width="142" Height="102" Canvas.Left="28" Canvas.Top="50">
+      <Ellipse.Fill>
+        <RadialGradientBrush>
+          <GradientStop Color="#FFFFFF" Offset=".08"/>
+          <GradientStop Color="#FFFFFCEE" Offset=".19"/>
+          <GradientStop Color="#EAFFEEFF" Offset=".34"/>
+          <GradientStop Color="#6CA5ABFF" Offset=".66"/>
+          <GradientStop Color="#0063B2FF" Offset="1"/>
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+    <!-- Small specular reflections at the crown and the lower lip. -->
+    <Path Data="M 13,67 A 93,93 0 0 1 179,49 C 132,-2 62,60 46,60 Q 19,60 13,67 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint=".3,0" EndPoint=".43,1">
+          <GradientStop Color="#6BD4FFFF" Offset="0"/>
+          <GradientStop Color="#1BEEFFFF" Offset=".4"/>
+          <GradientStop Color="#00FFFFFF" Offset=".9"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+    <Path Data="M 35,166 A 93,93 0 0 0 167,164 Q 104,215 35,166 Z">
+      <Path.Fill>
+        <LinearGradientBrush StartPoint="0,.5" EndPoint="1,.5">
+          <GradientStop Color="#00C8FFFF" Offset="0"/>
+          <GradientStop Color="#72B4FFFF" Offset=".36"/>
+          <GradientStop Color="#0069DDFF" Offset="1"/>
+        </LinearGradientBrush>
+      </Path.Fill>
+    </Path>
+    <Ellipse Width="200" Height="200">
+      <Ellipse.Fill>
+        <RadialGradientBrush>
+          <GradientStop Color="#0006126C" Offset=".76"/>
+          <GradientStop Color="#39132683" Offset=".9"/>
+          <GradientStop Color="#38C5F9FF" Offset=".969"/>
+          <GradientStop Color="#B6F3FDFF" Offset="1"/>
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+  </Canvas>
+</Viewbox>

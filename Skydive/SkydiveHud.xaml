@@ -1,0 +1,26 @@
+<Window x:Class="Dot.Skydive.SkydiveHud"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dot Skydive" Width="356" Height="64"
+        WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
+        Background="Transparent" Topmost="True" ShowInTaskbar="False"
+        ShowActivated="False" WindowStartupLocation="Manual">
+  <Border CornerRadius="22" Margin="6" Background="#F9F8FF" BorderBrush="#C1B7FF" BorderThickness="1.5">
+    <Border.Effect>
+      <DropShadowEffect ShadowDepth="2" BlurRadius="14" Opacity="0.24" Color="#292442"/>
+    </Border.Effect>
+    <DockPanel Margin="12,6,10,6">
+      <Ellipse x:Name="StateDot" Width="10" Height="10" Fill="#6744D9" Margin="0,0,9,0" VerticalAlignment="Center"/>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="HudMicButton" Style="{StaticResource Glyph}" Content="&#xE720;" ToolTip="Talk / Pause Skydive (Ctrl+Alt+V)" Click="MicClicked"/>
+        <Button x:Name="HudStopButton" Style="{StaticResource Glyph}" Content="&#xE71A;" ToolTip="Stop Skydive" Click="StopClicked"/>
+        <Button x:Name="HudExpandButton" Style="{StaticResource Glyph}" Content="&#xE740;" ToolTip="Open Skydive panel" Click="OpenClicked"/>
+        <Button Style="{StaticResource Glyph}" Content="&#xE711;" ToolTip="Hide HUD" Click="CloseClicked"/>
+      </StackPanel>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+        <TextBlock x:Name="HudTitle" Text="Skydive Ready" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="HudSub" Text="Ctrl+Alt+V to talk" FontSize="11" Foreground="{StaticResource Secondary}" TextTrimming="CharacterEllipsis"/>
+      </StackPanel>
+    </DockPanel>
+  </Border>
+</Window>

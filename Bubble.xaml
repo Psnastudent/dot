@@ -1,0 +1,59 @@
+<Window x:Class="Dot.Bubble" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dot • desktop assistant" Width="68" Height="68" WindowStyle="None"
+        ShowInTaskbar="False" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
+        Topmost="True" ShowActivated="False" Cursor="Hand" WindowStartupLocation="Manual"
+        MouseLeftButtonDown="Grab" MouseMove="Drag" MouseLeftButtonUp="Release" MouseRightButtonUp="Menu"
+        UseLayoutRounding="True">
+  <Grid>
+    <Ellipse Width="55" Height="55" Fill="Transparent" MouseEnter="HoverOrb"/>
+    <Ellipse Name="Glow" Opacity="0" IsHitTestVisible="False">
+      <Ellipse.Fill>
+        <RadialGradientBrush>
+          <GradientStop Color="#00714AFF" Offset=".54"/>
+          <GradientStop Color="#ED64E6FF" Offset=".73"/>
+          <GradientStop Color="#B6836CFF" Offset=".83"/>
+          <GradientStop Color="#006C60FF" Offset="1"/>
+        </RadialGradientBrush>
+      </Ellipse.Fill>
+    </Ellipse>
+    <Ellipse Name="Ripple" Width="65" Height="65" StrokeThickness="1.25" Opacity="0"
+             RenderTransformOrigin=".5,.5" IsHitTestVisible="False">
+      <Ellipse.RenderTransform><ScaleTransform x:Name="RippleZoom"/></Ellipse.RenderTransform>
+      <Ellipse.Stroke>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,.8">
+          <GradientStop Color="#55F6FF" Offset="0"/>
+          <GradientStop Color="#EBE8FF" Offset=".42"/>
+          <GradientStop Color="#B093FF" Offset=".7"/>
+          <GradientStop Color="#FF90C5" Offset="1"/>
+        </LinearGradientBrush>
+      </Ellipse.Stroke>
+    </Ellipse>
+    <Grid x:Name="Face" Width="49" Height="49" RenderTransformOrigin=".5,.5" IsHitTestVisible="False">
+      <Grid.RenderTransform><ScaleTransform x:Name="Zoom"/></Grid.RenderTransform>
+      <Grid x:Name="Glass" RenderTransformOrigin=".5,.5">
+        <Grid.RenderTransform><RotateTransform x:Name="Tilt"/></Grid.RenderTransform>
+        <Grid.CacheMode><BitmapCache RenderAtScale="1.5"/></Grid.CacheMode>
+        <Grid.Effect><DropShadowEffect ShadowDepth="3" Color="#31225B" BlurRadius="13" Opacity=".45"/></Grid.Effect>
+      </Grid>
+      <Ellipse x:Name="Sheen" Opacity="0">
+        <Ellipse.Fill>
+          <LinearGradientBrush StartPoint="0,.22" EndPoint="1,.65">
+            <LinearGradientBrush.RelativeTransform><TranslateTransform x:Name="Sweep"/></LinearGradientBrush.RelativeTransform>
+            <GradientStop Color="#0054E3FF" Offset=".19"/>
+            <GradientStop Color="#786CFFFF" Offset=".39"/>
+            <GradientStop Color="#E5FFFFFF" Offset=".49"/>
+            <GradientStop Color="#56FFDCFE" Offset=".55"/>
+            <GradientStop Color="#00F792FF" Offset=".78"/>
+          </LinearGradientBrush>
+        </Ellipse.Fill>
+      </Ellipse>
+    </Grid>
+    <Ellipse x:Name="Unread" Visibility="Collapsed" Fill="#33D3A3" Stroke="White" StrokeThickness="2"
+      Width="14" Height="14" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,8,0"/>
+    <Border x:Name="WakeBadge" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+            CornerRadius="7" Background="#126B55" Padding="5,1" IsHitTestVisible="False">
+      <TextBlock Text="Listening" FontFamily="Segoe UI" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
+    </Border>
+  </Grid>
+</Window>

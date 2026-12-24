@@ -1,0 +1,58 @@
+<Window x:Class="Dot.GoogleCompose" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="380" SizeToContent="Height" WindowStartupLocation="CenterOwner" WindowStyle="None"
+        ResizeMode="NoResize" Topmost="True" AllowsTransparency="True" ShowInTaskbar="False"
+        Background="Transparent" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" Foreground="{StaticResource Ink}">
+  <Border Background="#FCFBFF" BorderBrush="#C4B6F9" BorderThickness="2" CornerRadius="20" Padding="20">
+    <DockPanel>
+      <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+        <Button Content="Cancel" Name="Cancel" IsCancel="True"/>
+        <Button Name="Review" Content="Review email" HorizontalAlignment="Right"
+                Style="{StaticResource Solid}" Click="ReviewClicked"/>
+      </DockPanel>
+      <ScrollViewer Name="Fields" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,0">
+          <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource Heading}"/>
+          <TextBlock Name="Hint" Style="{StaticResource Muted}" Margin="0,5,0,13"/>
+          <TextBlock Name="AccountLabel" FontWeight="SemiBold" Text="From" Margin="0,0,0,5"/>
+          <ComboBox Name="Account" AutomationProperties.LabeledBy="{Binding ElementName=AccountLabel}"/>
+          <StackPanel Name="RecipientRow">
+            <DockPanel Margin="0,7,0,5">
+              <Button Name="Self" DockPanel.Dock="Right" Content="To myself" Padding="9,4" Click="ToSelf" Foreground="{StaticResource Violet}"/>
+              <TextBlock Name="RecipientLabel" FontWeight="SemiBold" Text="To" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBox Name="Recipient" MaxLength="254" AutomationProperties.LabeledBy="{Binding ElementName=RecipientLabel}"/>
+          </StackPanel>
+          <TextBlock Name="SubjectLabel" FontWeight="SemiBold" Text="Subject" Margin="0,11,0,5"/>
+          <TextBox Name="Subject" MaxLength="200" AutomationProperties.LabeledBy="{Binding ElementName=SubjectLabel}"/>
+          <StackPanel Name="MailFields">
+            <DockPanel Margin="0,9,0,5">
+              <Button Content="Draft locally from subject" Padding="9,5" DockPanel.Dock="Right" Click="Generate" Foreground="{StaticResource Violet}"/>
+              <TextBlock Name="MessageLabel" FontWeight="SemiBold" Text="Message" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBox Name="Message" AutomationProperties.LabeledBy="{Binding ElementName=MessageLabel}"
+                     AcceptsReturn="True" TextWrapping="Wrap" MaxLength="20000" Height="110" VerticalScrollBarVisibility="Auto"/>
+            <Button Content="+ Attachment" Click="SelectFile" Padding="10,6" Margin="0,10,0,3" HorizontalAlignment="Left"/>
+            <StackPanel Name="Files"/>
+            <TextBlock Style="{StaticResource Muted}" Text="Up to 5 files, 8 MB total. Only selected files are included."/>
+          </StackPanel>
+          <StackPanel Name="EventFields" Visibility="Collapsed">
+            <TextBlock Name="StartLabel" FontWeight="SemiBold" Text="Start · Asia/Kolkata (IST)" Margin="0,11,0,5"/>
+            <TextBox Name="Start" MaxLength="100" AutomationProperties.LabeledBy="{Binding ElementName=StartLabel}"/>
+            <TextBlock Style="{StaticResource Muted}" Text="Try tomorrow at 9 am or YYYY-MM-DD 14:30." Margin="0,5,0,0"/>
+            <TextBlock Name="DurationLabel" FontWeight="SemiBold" Text="Duration in minutes" Margin="0,11,0,5"/>
+            <TextBox Name="Duration" MaxLength="4" Text="30" AutomationProperties.LabeledBy="{Binding ElementName=DurationLabel}"/>
+            <TextBlock FontWeight="SemiBold" Text="Guest email addresses (optional)" Margin="0,11,0,5"/>
+            <TextBox Name="Guests" MaxLength="1500" TextWrapping="Wrap" AutomationProperties.Name="Guest addresses separated by commas"/>
+            <TextBlock Style="{StaticResource Muted}" Text="Separate guests with commas. Approving sends invitations to listed guests." Margin="0,5,0,0"/>
+            <Button Name="TestEvent" Content="Test event" Click="FillTest" HorizontalAlignment="Left" Padding="10,5" Margin="0,8,0,0"/>
+          </StackPanel>
+          <TextBlock Name="Status" Style="{StaticResource Muted}" Visibility="Collapsed" Margin="0,10,0,0"
+                     Foreground="#93335D" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+  </Border>
+</Window>

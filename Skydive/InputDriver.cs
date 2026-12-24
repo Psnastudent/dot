@@ -1,0 +1,447 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Dot.Capture;
+
+namespace Dot.Skydive;
+
+/// <summary>Safe Win32 mouse/keyboard automation with foreground tracking and ScreenSafety enforcement.</summary>
+internal static class InputDriver
+{
+    internal const ushort VkBack = 0x08;
+    internal const ushort VkTab = 0x09;
+    internal const ushort VkReturn = 0x0D;
+    internal const ushort VkControl = 0x11;
+    internal const ushort VkMenu = 0x12; // Alt
+    internal const ushort VkEscape = 0x1B;
+    internal const ushort VkLeft = 0x25;
+    internal const ushort VkUp = 0x26;
+    internal const ushort VkRight = 0x27;
+    internal const ushort VkDown = 0x28;
+    internal const ushort VkDelete = 0x2E;
+    internal const ushort VkLWin = 0x5B;
+    internal const ushort VkVolumeMute = 0xAD;
+    internal const ushort VkVolumeDown = 0xAE;
+    internal const ushort VkVolumeUp = 0xAF;
+    internal const ushort VkMediaNextTrack = 0xB0;
+    internal const ushort VkMediaPrevTrack = 0xB1;
+    internal const ushort VkMediaStop = 0xB2;
+    internal const ushort VkMediaPlayPause = 0xB3;
+
+    private const uint InputMouse = 0;
+    private const uint InputKeyboard = 1;
+    private const uint KeyEventFExtendedKey = 0x0001;
+    private const uint KeyEventFKeyUp = 0x0002;
+    private const uint KeyEventFUnicode = 0x0004;
+    private const uint MouseEventFLeftDown = 0x0002;
+    private const uint MouseEventFLeftUp = 0x0004;
+    private const uint MouseEventFRightDown = 0x0008;
+    private const uint MouseEventFRightUp = 0x0010;
+    private const uint MouseEventFWheel = 0x0800;
+
+    private static nint lastExternalWindow;
+
+    internal static void CaptureForegroundIfExternal()
+    {
+        nint fg = GetForegroundWindow();
+        if (fg == 0) return;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid != 0 && pid != (uint)Environment.ProcessId)
+            Volatile.Write(ref lastExternalWindow, fg);
+    }
+
+    internal static void SetLastExternal(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid != 0 && pid != (uint)Environment.ProcessId)
+            Volatile.Write(ref lastExternalWindow, hwnd);
+    }
+
+    internal static void ClearLastExternalIf(nint hwnd)
+    {
+        if (hwnd != 0) Interlocked.CompareExchange(ref lastExternalWindow, 0, hwnd);
+    }
+
+    internal static bool IsGlobalMediaKey(string target) =>
+        target is "volume_up" or "volume_down" or "volume_mute"
+            or "media_play" or "media_pause" or "media_play_pause"
+            or "media_stop" or "media_next" or "media_prev";
+
+    internal static bool IsShellDesktopClass(string className) =>
+        className is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+            or "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland";
+
+    internal static nint FindTopExternalWindow()
+    {
+        nint found = 0;
+        EnumWindows((hwnd, _) =>
+        {
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return true;
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0 || pid == (uint)Environment.ProcessId) return true;
+            if (DwmGetWindowAttribute(hwnd, 14 /* cloaked */, out int cloaked, 4) == 0 && cloaked != 0) return true;
+
+            var cls = new System.Text.StringBuilder(128);
+            GetClassNameW(hwnd, cls, cls.Capacity);
+            if (IsShellDesktopClass(cls.ToString())) return true;
+
+            string title = UiInspector.ReadWindowTitle(hwnd);
+            if (string.IsNullOrWhiteSpace(title)) return true;
+
+            var rect = UiInspector.ReadWindowBounds(hwnd);
+            if (rect.Width < 100 || rect.Height < 100) return true;
+
+            found = hwnd;
+            return false;
+        }, 0);
+        return found;
+    }
+
+    internal static nint ResolveTargetWindow()
+    {
+        CaptureForegroundIfExternal();
+        nint fg = Volatile.Read(ref lastExternalWindow);
+        if (fg != 0 && IsWindow(fg) && IsWindowVisible(fg) && !IsIconic(fg))
+            return fg;
+
+        nint top = FindTopExternalWindow();
+        if (top != 0) Volatile.Write(ref lastExternalWindow, top);
+        return top;
+    }
+
+    internal static bool IsSelfOrEmptyTarget(nint hwnd, int pid) =>
+        hwnd == 0 || pid == 0 || pid == Environment.ProcessId;
+
+    internal static nint ResolveExternalTargetOrThrow()
+    {
+        nint target = ResolveTargetWindow();
+        if (target == 0)
+            throw new InvalidOperationException("Focus an external app or text box before asking Skydive to act on it.");
+        GetWindowThreadProcessId(target, out uint pid);
+        if (IsSelfOrEmptyTarget(target, (int)pid))
+            throw new InvalidOperationException("Focus an external app window first; Skydive will not type into Dot.");
+        return target;
+    }
+
+    internal static bool IsWindowSafe(string processName, string title) =>
+        IsWindowSafe(processName, title, () => true);
+
+    internal static bool IsWindowSafe(string processName, string title, Func<bool> verifyBrowser) =>
+        ScreenSafety.Allowed(processName, title, verifyBrowser) &&
+        !LocalOcr.Sensitive(title);
+
+    internal static void EnsureSafeTarget(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == (uint)Environment.ProcessId) return;
+
+        string procName = "";
+        try
+        {
+            using var proc = Process.GetProcessById((int)pid);
+            procName = proc.ProcessName;
+        }
+        catch { /* ignore */ }
+
+        string title = UiInspector.ReadWindowTitle(hwnd);
+        if (!IsWindowSafe(procName, title, () => ScreenSafety.IsRegularBrowser(hwnd)))
+            throw new InvalidOperationException("Skydive paused because a private, banking, or password window is focused.");
+
+        var bounds = UiInspector.ReadWindowBounds(hwnd);
+        if (bounds.Width > 0 && bounds.Height > 0)
+            ScreenSafety.EnsureAllowed(bounds);
+    }
+
+    internal static bool FocusWindow(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd)) return false;
+        if (IsIconic(hwnd)) ShowWindow(hwnd, 9); // SW_RESTORE
+        if (GetForegroundWindow() == hwnd) return true;
+        if (SetForegroundWindow(hwnd)) return true;
+
+        // If foreground is currently another thread (e.g. Dot HUD or background worker), attach briefly to focus reliably.
+        nint fg = GetForegroundWindow();
+        uint fgThread = fg != 0 ? GetWindowThreadProcessId(fg, out _) : 0;
+        uint curThread = GetCurrentThreadId();
+        bool attached = false;
+        try
+        {
+            if (fgThread != 0 && fgThread != curThread)
+                attached = AttachThreadInput(curThread, fgThread, true);
+            BringWindowToTop(hwnd);
+            return SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(curThread, fgThread, false);
+        }
+    }
+
+    internal static bool SameWindow(nint expected, nint actual) => expected != 0 && expected == actual;
+
+    internal static void FocusAndVerifyExternalWindow(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd))
+            throw new InvalidOperationException("The target window is no longer open.");
+
+        EnsureSafeTarget(hwnd);
+        FocusWindow(hwnd);
+        Thread.Sleep(55);
+        nint fg = GetForegroundWindow();
+        GetWindowThreadProcessId(fg, out uint fgPid);
+        if (!SameWindow(hwnd, fg))
+            throw new InvalidOperationException("The active window changed. Focus the intended app and try again.");
+        if (fgPid == (uint)Environment.ProcessId || fg == 0)
+            throw new InvalidOperationException("Focus an external app window before sending keyboard input.");
+        EnsureSafeTarget(fg);
+    }
+
+    internal static InputPacket[] BuildUnicodePackets(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return [];
+        var list = new List<InputPacket>(text.Length * 2);
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c == '\r')
+            {
+                if (i + 1 < text.Length && text[i + 1] == '\n') i++;
+                AddVirtualKey(list, VkReturn);
+                continue;
+            }
+            if (c == '\n')
+            {
+                AddVirtualKey(list, VkReturn);
+                continue;
+            }
+            list.Add(new InputPacket
+            {
+                Type = InputKeyboard,
+                Data = new InputUnion { Keyboard = new KeyboardInput { Scan = c, Flags = KeyEventFUnicode } }
+            });
+            list.Add(new InputPacket
+            {
+                Type = InputKeyboard,
+                Data = new InputUnion { Keyboard = new KeyboardInput { Scan = c, Flags = KeyEventFUnicode | KeyEventFKeyUp } }
+            });
+        }
+        return [.. list];
+    }
+
+    internal static void TypeUnicode(string text, nint targetWindow = 0)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        nint target = targetWindow != 0 ? targetWindow : ResolveExternalTargetOrThrow();
+        FocusAndVerifyExternalWindow(target);
+
+        var packets = BuildUnicodePackets(text);
+        const int batch = 80;
+        for (int offset = 0; offset < packets.Length; offset += batch)
+        {
+            int count = Math.Min(batch, packets.Length - offset);
+            var slice = packets[offset..(offset + count)];
+            if (!SameWindow(target, GetForegroundWindow()) ||
+                SendInput((uint)slice.Length, slice, Marshal.SizeOf<InputPacket>()) != slice.Length)
+                throw new InvalidOperationException("Typing stopped. Check the focused window and the text entered so far.");
+            if (offset + count < packets.Length) Thread.Sleep(4);
+        }
+    }
+
+    internal static InputPacket BuildExtendedKeyPacket(ushort vk, bool keyUp) => new()
+    {
+        Type = InputKeyboard,
+        Data = new InputUnion
+        {
+            Keyboard = new KeyboardInput
+            {
+                Vk = vk,
+                Flags = KeyEventFExtendedKey | (keyUp ? KeyEventFKeyUp : 0)
+            }
+        }
+    };
+
+    internal static void SendGlobalKey(ushort virtualKey)
+    {
+        var packets = new[] { BuildExtendedKeyPacket(virtualKey, keyUp: false), BuildExtendedKeyPacket(virtualKey, keyUp: true) };
+        SendInput(2, packets, Marshal.SizeOf<InputPacket>());
+    }
+
+    internal static void PressKeyInWindow(nint expected, ushort key)
+    {
+        var keys = new[] { KeyPacket(key, false), KeyPacket(key, true) };
+        if (!SameWindow(expected, GetForegroundWindow()) || SendInput(2, keys, Marshal.SizeOf<InputPacket>()) != 2)
+            throw new InvalidOperationException("The target changed or Windows blocked the key. Check the app.");
+    }
+
+    internal static void PressKeyCombo(params ushort[] virtualKeys)
+    {
+        if (virtualKeys.Length == 0) return;
+        nint target = ResolveExternalTargetOrThrow();
+        FocusAndVerifyExternalWindow(target);
+
+        var packets = new InputPacket[virtualKeys.Length * 2];
+        for (int i = 0; i < virtualKeys.Length; i++)
+            packets[i] = KeyPacket(virtualKeys[i], keyUp: false);
+        for (int i = 0; i < virtualKeys.Length; i++)
+            packets[virtualKeys.Length + i] = KeyPacket(virtualKeys[virtualKeys.Length - 1 - i], keyUp: true);
+
+        SendInput((uint)packets.Length, packets, Marshal.SizeOf<InputPacket>());
+    }
+
+    internal static bool IsPointOnDotWindow(int x, int y)
+    {
+        nint hit = WindowFromPoint(new Point(x, y));
+        if (hit == 0) return false;
+        GetWindowThreadProcessId(hit, out uint hitPid);
+        return hitPid == (uint)Environment.ProcessId;
+    }
+
+    internal static void ClickAt(int x, int y, nint expectedWindow = 0, bool doubleClick = false, bool rightClick = false)
+    {
+        if (expectedWindow != 0)
+            FocusAndVerifyExternalWindow(expectedWindow);
+
+        nint hit = WindowFromPoint(new Point(x, y));
+        nint root = GetAncestor(hit, 2 /* GA_ROOT */);
+        if (root == 0 || expectedWindow != 0 && !SameWindow(expectedWindow, root))
+            throw new InvalidOperationException("The target is covered or moved. Check the window and try again.");
+        if (hit != 0)
+        {
+            GetWindowThreadProcessId(hit, out uint hitPid);
+            if (hitPid == (uint)Environment.ProcessId)
+                throw new InvalidOperationException("Move or hide Dot's panel so it does not cover the target you want to click.");
+            EnsureSafeTarget(root);
+        }
+
+        ScreenSafety.EnsureAllowed(new Rectangle(x - 2, y - 2, 4, 4));
+        if (!SetCursorPos(x, y)) throw new InvalidOperationException("Windows could not position the pointer.");
+        Thread.Sleep(25);
+
+        void CheckPointer()
+        {
+            if (!GetCursorPos(out var point) || point.X != x || point.Y != y ||
+                !SameWindow(root, GetAncestor(WindowFromPoint(point), 2)) ||
+                expectedWindow != 0 && !SameWindow(expectedWindow, GetForegroundWindow()))
+                throw new InvalidOperationException("The pointer or target moved. Click stopped.");
+        }
+
+        uint down = rightClick ? MouseEventFRightDown : MouseEventFLeftDown;
+        uint up = rightClick ? MouseEventFRightUp : MouseEventFLeftUp;
+        var click = new[]
+        {
+            new InputPacket { Type = InputMouse, Data = new InputUnion { Mouse = new MouseInput { Flags = down } } },
+            new InputPacket { Type = InputMouse, Data = new InputUnion { Mouse = new MouseInput { Flags = up } } }
+        };
+        CheckPointer();
+        if (SendInput(2, click, Marshal.SizeOf<InputPacket>()) != 2)
+            throw new InvalidOperationException("Windows blocked the click.");
+        if (doubleClick && !rightClick)
+        {
+            Thread.Sleep(45);
+            CheckPointer();
+            if (SendInput(2, click, Marshal.SizeOf<InputPacket>()) != 2)
+                throw new InvalidOperationException("Windows blocked the second click.");
+        }
+    }
+
+    internal static void Scroll(int wheelDelta)
+    {
+        nint target = ResolveExternalTargetOrThrow();
+        FocusAndVerifyExternalWindow(target);
+
+        var packet = new[]
+        {
+            new InputPacket
+            {
+                Type = InputMouse,
+                Data = new InputUnion { Mouse = new MouseInput { MouseData = unchecked((uint)wheelDelta), Flags = MouseEventFWheel } }
+            }
+        };
+        SendInput(1, packet, Marshal.SizeOf<InputPacket>());
+    }
+
+    private static void AddVirtualKey(List<InputPacket> list, ushort vk)
+    {
+        list.Add(KeyPacket(vk, keyUp: false));
+        list.Add(KeyPacket(vk, keyUp: true));
+    }
+
+    private static InputPacket KeyPacket(ushort vk, bool keyUp) => new()
+    {
+        Type = InputKeyboard,
+        Data = new InputUnion { Keyboard = new KeyboardInput { Vk = vk, Flags = keyUp ? KeyEventFKeyUp : 0 } }
+    };
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct InputPacket
+    {
+        public uint Type;
+        public InputUnion Data;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    internal struct InputUnion
+    {
+        [FieldOffset(0)] public MouseInput Mouse;
+        [FieldOffset(0)] public KeyboardInput Keyboard;
+        [FieldOffset(0)] public HardwareInput Hardware;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MouseInput
+    {
+        public int Dx;
+        public int Dy;
+        public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public nint ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct KeyboardInput
+    {
+        public ushort Vk;
+        public ushort Scan;
+        public uint Flags;
+        public uint Time;
+        public nint ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HardwareInput
+    {
+        public uint Msg;
+        public ushort ParamL;
+        public ushort ParamH;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint inputs, InputPacket[] packets, int size);
+
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int cmd);
+    [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, nint lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, System.Text.StringBuilder text, int maxCount);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attr, out int value, int cbSize);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
+}

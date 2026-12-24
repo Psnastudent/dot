@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>Dot.ico</ApplicationIcon>
+    <AssemblyName>Dot</AssemblyName>
+    <RootNamespace>Dot</RootNamespace>
+    <DefaultItemExcludes>$(DefaultItemExcludes);.build/**;out/**;data/**;models/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Speech" Version="10.0.16" />
+    <PackageReference Include="Vosk" Version="0.3.38" />
+    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <Compile Remove="Tests/**;**/*Checks.cs;WebTools/**" />
+    <None Remove="Tests/**" />
+    <InternalsVisibleTo Include="Dot.Tests" />
+    <Resource Include="Dot.ico" />
+    <Resource Include="Google/GoogleIcon.png" />
+    <Content Include="GoogleSetup.html" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

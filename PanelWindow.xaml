@@ -1,0 +1,405 @@
+<Window x:Class="Dot.PanelWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:online="clr-namespace:Dot.Online"
+        xmlns:skydive="clr-namespace:Dot.Skydive"
+        Title="Dot" Width="426" Height="652" WindowStyle="None" ResizeMode="NoResize"
+        AllowsTransparency="True" Background="Transparent" Topmost="True" ShowInTaskbar="False"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" Foreground="{StaticResource Ink}"
+        WindowStartupLocation="Manual" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        PreviewKeyDown="PanelKey">
+  <Border x:Name="Surface" CornerRadius="26" Margin="13" BorderThickness="1.6">
+    <Border.RenderTransform><ScaleTransform x:Name="OpenZoom"/></Border.RenderTransform>
+    <Border.BorderBrush>
+      <LinearGradientBrush StartPoint="0,0" EndPoint=".85,1">
+        <GradientStop Color="#8ADFFF" Offset="0"/>
+        <GradientStop Color="#DFD9FF" Offset=".3"/>
+        <GradientStop Color="#C1B7FF" Offset=".67"/>
+        <GradientStop Color="#FFBFD9" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.BorderBrush>
+    <Border.Background>
+      <LinearGradientBrush StartPoint=".4,0" EndPoint=".58,1">
+        <GradientStop Color="#F5F7FF" Offset="0"/>
+        <GradientStop Color="White" Offset=".5"/>
+        <GradientStop Color="#FCFAFF" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.Background>
+    <Border.Effect><DropShadowEffect ShadowDepth="3" BlurRadius="20" Opacity=".26" Color="#292442"/></Border.Effect>
+    <Grid>
+    <Grid x:Name="MainContent" Margin="18,14,18,16">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border Grid.Row="3" x:Name="CaptureWarning" Visibility="Collapsed" Background="#FFF0DB" CornerRadius="12" Margin="0,8,0,0" Padding="10,7">
+        <DockPanel>
+          <Button Name="ProtectNow" DockPanel.Dock="Right" Click="EnablePrivacy" Content="Turn on" Padding="10,6"
+                  Background="#843D14" Foreground="White" Margin="8,0,0,0" VerticalAlignment="Center"/>
+          <TextBlock Name="CaptureReason" Foreground="#783607" FontSize="12.5" VerticalAlignment="Center" AutomationProperties.LiveSetting="Assertive"/>
+        </DockPanel>
+      </Border>
+      <DockPanel Margin="0,0,0,13">
+        <Grid x:Name="Logo" Width="33" Height="33" Margin="1,0,9,0"/>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock FontSize="18" FontWeight="SemiBold" Text="Dot"/>
+          <TextBlock x:Name="PrivateState" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource Violet}"/>
+        </StackPanel>
+        <Button DockPanel.Dock="Right" Style="{StaticResource Glyph}" Content="&#xE711;" ToolTip="Hide Dot (Esc)" AutomationProperties.Name="Hide Dot" Click="HidePanel"/>
+        <Button x:Name="Clear" DockPanel.Dock="Right" Style="{StaticResource Glyph}" Content="&#xE710;" ToolTip="New chat" AutomationProperties.Name="New chat" Click="ClearChat"/>
+        <Button x:Name="SoundButton" DockPanel.Dock="Right" Style="{StaticResource Glyph}" Content="&#xE74F;" ToolTip="Toggle all voice features" AutomationProperties.Name="Toggle voice" Click="ToggleSound"/>
+        <Border Name="ModeBadge" CornerRadius="10" Background="#F0F9F5" Margin="11,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="8,3">
+          <StackPanel Orientation="Horizontal">
+            <Ellipse Name="ModeLight" Fill="#299A77" Width="6" Height="6" Margin="0,0,5,0"/>
+            <TextBlock Name="ModeText" FontSize="11" FontWeight="SemiBold" Foreground="#20775F" Text="Local"/>
+          </StackPanel>
+        </Border>
+      </DockPanel>
+      <Border Grid.Row="1" Background="#F3F3F8" CornerRadius="13" Padding="4" Margin="0,0,0,14">
+        <UniformGrid Columns="6">
+          <Button Name="TabChat" Padding="1,8" FontSize="12" Content="Chat" Click="ChangeTab"/>
+          <Button Name="TabSkydive" Padding="1,8" FontSize="12" Content="Skydive" Click="ChangeTab"/>
+          <Button Name="TabJobs" Padding="1,8" FontSize="12" Content="Routines" Click="ChangeTab"/>
+          <Button Name="TabTools" Padding="1,8" FontSize="12" Content="Tools" Click="ChangeTab"/>
+          <Button Name="TabOnline" Padding="1,8" FontSize="12" Content="Online" Click="ChangeTab"/>
+          <Button Name="TabSettings" Padding="1,8" FontSize="12" Content="Settings" Click="ChangeTab"/>
+        </UniformGrid>
+      </Border>
+      <online:OnlineChat Grid.Row="2" x:Name="OnlineView" Visibility="Collapsed"/>
+      <skydive:SkydiveView Grid.Row="2" x:Name="SkydiveView" Visibility="Collapsed"/>
+      <DockPanel Grid.Row="2" x:Name="ToolsView" Visibility="Collapsed">
+        <UniformGrid DockPanel.Dock="Top" Rows="1" Margin="0,0,0,12">
+          <Button x:Name="MemoryTab" Content="Memory" Click="ShowMemory" Margin="0,0,4,0"/>
+          <Button x:Name="FilesTab" Content="Files" Click="ShowFiles" Margin="4,0"/>
+          <Button x:Name="LogTab" Content="Action log" Click="ShowLog" Margin="4,0,0,0"/>
+        </UniformGrid>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="ToolsScroll">
+          <StackPanel Margin="0,0,5,0">
+            <StackPanel Name="MemoryPage">
+              <TextBlock Text="Personal memory" Style="{StaticResource Heading}"/>
+              <TextBlock Text="Only facts you save are used in local chat. Keep passwords, codes and financial details out." Style="{StaticResource Muted}" Margin="0,4,0,10"/>
+              <Border Style="{StaticResource Box}">
+                <StackPanel>
+                  <TextBlock Name="FactLabel" Text="New fact" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                  <TextBox Name="FactInput" MaxLength="250" TextWrapping="Wrap" AutomationProperties.Name="Fact" IsUndoEnabled="False"/>
+                  <TextBlock Name="FactHint" Style="{StaticResource Muted}" Foreground="{StaticResource Violet}" Margin="0,5,0,0"/>
+                  <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button Name="SaveFactButton" Content="Save fact" Style="{StaticResource Solid}" Click="SaveMemory"/>
+                    <Button Name="CancelFact" Content="Cancel" Click="CancelMemory" Margin="6,0,0,0" Visibility="Collapsed"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <DockPanel Margin="0,0,0,10">
+                <TextBlock Text="Search" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                <TextBox Name="FactFilter" TextChanged="FilterMemory" AutomationProperties.Name="Search memories" MaxLength="250"/>
+              </DockPanel>
+              <StackPanel Name="FactList"/>
+            </StackPanel>
+            <StackPanel Name="FilesPage" Visibility="Collapsed">
+              <TextBlock Text="Organize a folder" Style="{StaticResource Heading}"/>
+              <TextBlock Text="Sort documents, media and archives into subfolders on D:. Dot leaves names, existing files and subfolders alone." Style="{StaticResource Muted}" Margin="0,4,0,10"/>
+              <Border Style="{StaticResource Box}">
+                <StackPanel>
+                  <TextBox x:Name="FolderInput" TextWrapping="Wrap" MaxLength="1024" TextChanged="FolderEdited" AutomationProperties.Name="Folder on D drive"/>
+                  <WrapPanel Margin="0,9,0,0">
+                    <Button Name="ChooseFolder" Click="PickFolder" Content="Choose folder"/>
+                    <Button Name="ReviewFiles" Click="PreviewFiles" Content="Preview moves" Style="{StaticResource Solid}" Margin="7,0,0,0"/>
+                  </WrapPanel>
+                  <TextBlock Name="SortStatus" Style="{StaticResource Muted}" Margin="0,8,0,0"/>
+                </StackPanel>
+              </Border>
+              <StackPanel x:Name="SortPreview"/>
+              <WrapPanel Name="ApproveRow" Visibility="Collapsed" Margin="0,0,0,12">
+                <Button Name="ApproveMoves" Click="ApplyFiles" Content="Approve moves" Style="{StaticResource Solid}"/>
+                <Button Content="Cancel" Margin="7,0,0,0" Click="CancelFiles"/>
+              </WrapPanel>
+              <StackPanel Name="SortHistory" Visibility="Collapsed">
+                <TextBlock Text="Undo history" Style="{StaticResource Heading}"/>
+                <WrapPanel Name="BatchNavigation" Margin="0,6,0,0">
+                  <Button Name="NewerBatch" Content="Newer" Click="BrowseBatch"/>
+                  <Button Name="OlderBatch" Content="Older" Click="BrowseBatch" Margin="6,0,0,0"/>
+                </WrapPanel>
+                <TextBlock Name="UndoHint" Margin="0,6,0,6" Style="{StaticResource Muted}"/>
+                <StackPanel Name="UndoList"/>
+                <Button Name="UndoMoves" Click="RestoreFiles" Content="Undo" HorizontalAlignment="Left" Style="{StaticResource Solid}"/>
+              </StackPanel>
+            </StackPanel>
+            <StackPanel Name="LogPage" Visibility="Collapsed"/>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+      <Grid Grid.Row="2" x:Name="ChatView">
+        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <StackPanel Name="Welcome">
+              <Grid Height="109">
+                <Ellipse Width="290" Height="109">
+                  <Ellipse.Fill>
+                    <RadialGradientBrush>
+                      <GradientStop Color="#DDD6FF" Offset=".2"/>
+                      <GradientStop Color="#00F9FCFF" Offset="1"/>
+                    </RadialGradientBrush>
+                  </Ellipse.Fill>
+                </Ellipse>
+                <Button Name="TapToTalk" ToolTip="Tap to talk (Ctrl + M)" Click="Dictate" AutomationProperties.Name="Tap to talk" Background="Transparent" Padding="0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                  <Grid x:Name="WelcomeOrb" Width="84" Height="84" RenderTransformOrigin=".5,.5">
+                    <Grid.RenderTransform><ScaleTransform x:Name="WelcomeZoom"/></Grid.RenderTransform>
+                    <Grid.Effect><DropShadowEffect Color="#7253EB" ShadowDepth="6" BlurRadius="17" Opacity=".28"/></Grid.Effect>
+                  </Grid>
+                </Button>
+              </Grid>
+              <TextBlock Text="What can I do for you?" FontSize="23" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+              <TextBlock Name="WelcomeHint" Style="{StaticResource Muted}" Text="Type below or tap the orb to talk." HorizontalAlignment="Center" Margin="0,5,0,14"/>
+              <StackPanel Name="Suggestions" Margin="1,0,1,7"/>
+            </StackPanel>
+            <StackPanel x:Name="Messages"/>
+          </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="1">
+          <Button x:Name="AlternateSpeech" Visibility="Collapsed" Click="UseAlternateSpeech" HorizontalContentAlignment="Stretch"
+                  Margin="0,6,0,0" Padding="10,7" Foreground="{StaticResource Violet}" Background="{StaticResource Wash}">
+            <TextBlock Name="AlternateWords" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+          </Button>
+          <Border x:Name="AttachmentCard" Visibility="Collapsed" Background="#F1EFFF" CornerRadius="12" Padding="9" Margin="0,5,0,0">
+            <DockPanel>
+              <Button x:Name="Detach" Content="&#xE711;" Style="{StaticResource Glyph}" DockPanel.Dock="Right" Click="DetachClick" ToolTip="Remove attachment" AutomationProperties.Name="Remove attachment"/>
+              <Image x:Name="PreviewImage" Width="82" Height="58" Stretch="Uniform" Margin="0,0,9,0"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="AttachmentTitle" FontWeight="SemiBold" FontSize="13" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="AttachmentDetails" Style="{StaticResource Muted}" FontSize="12"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <DockPanel Margin="0,6,0,7" x:Name="AttachmentButtons">
+            <Button x:Name="Share" Padding="10,6" ToolTip="Select an area of your screen (Ctrl + Shift + S)" Click="PickScreen" Foreground="{StaticResource Violet}" Background="{StaticResource Wash}">
+              <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE7F4;" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Text="Share screen"/></StackPanel>
+            </Button>
+            <Button x:Name="Attach" Margin="6,0,0,0" Content="Add file" Padding="10,6" Click="PickFile"/>
+            <Button x:Name="Retake" Visibility="Collapsed" Margin="6,0,0,0" Content="Refresh area" ToolTip="Capture the same area once, including anything now visible there" Padding="10,6" Click="RefreshScreen"/>
+            <CheckBox Name="WatchSwitch" Click="WatchChanged" Content="Watch" Visibility="Collapsed" Margin="8,0,0,0" VerticalAlignment="Center"/>
+            <TextBlock x:Name="Caption" Style="{StaticResource Muted}" FontSize="11.5" VerticalAlignment="Center" TextAlignment="Right" Margin="6,0,2,0"/>
+          </DockPanel>
+        </StackPanel>
+        <Border Grid.Row="2" CornerRadius="16" BorderBrush="#DAD7E9" BorderThickness="1" Background="#FCFCFF" Padding="9,8,8,8">
+          <Border.Style>
+            <Style TargetType="Border">
+              <Style.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                  <Setter Property="Effect">
+                    <Setter.Value><DropShadowEffect ShadowDepth="1" Color="#AC95FF" BlurRadius="8" Opacity=".27"/></Setter.Value>
+                  </Setter>
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+          </Border.Style>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock x:Name="Hint" Foreground="#838295" VerticalAlignment="Center" Margin="6,0,0,0" Text="Ask Dot anything…" IsHitTestVisible="False"/>
+            <TextBox x:Name="Input" VerticalContentAlignment="Center" Padding="4,5" MaxHeight="108" TextWrapping="Wrap" AcceptsReturn="True"
+              BorderThickness="0" Background="Transparent" MaxLength="4000" VerticalScrollBarVisibility="Auto" TextChanged="InputChanged" PreviewKeyDown="InputKey"
+              AutomationProperties.Name="Ask Dot anything"/>
+            <Button x:Name="Mic" Grid.Column="1" Margin="1,0,4,0" Style="{StaticResource Glyph}" Content="&#xE720;" ToolTip="Dictate one request" Click="Dictate" AutomationProperties.Name="Dictate one request"/>
+            <Button x:Name="Send" Grid.Column="2" Style="{StaticResource Glyph}" Width="36" Height="36" Background="{StaticResource Violet}" Foreground="White" Content="&#xE74A;" ToolTip="Send (Enter)" Click="SendClicked" AutomationProperties.Name="Send"/>
+          </Grid>
+        </Border>
+      </Grid>
+      <ScrollViewer Grid.Row="2" x:Name="JobsView" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+        <StackPanel Margin="0,2,4,0">
+          <DockPanel Margin="0,0,0,12">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Solid}" Content="+  New routine" Click="EditRoutine"/>
+            <TextBlock Style="{StaticResource Heading}" Text="Upcoming" VerticalAlignment="Center"/>
+          </DockPanel>
+          <Border Style="{StaticResource Box}" x:Name="Editor" Visibility="Collapsed">
+            <StackPanel>
+              <TextBlock Text="Action" FontWeight="SemiBold" Margin="0,0,0,6"/>
+              <ComboBox x:Name="ActionPicker" DisplayMemberPath="Value" SelectedValuePath="Key" SelectionChanged="ActionChanged"/>
+              <TextBlock x:Name="PayloadLabel" Style="{StaticResource Muted}" Margin="0,9,0,5"/>
+              <TextBox x:Name="Payload" MaxLength="1000" MaxHeight="100" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Routine details"/>
+              <TextBlock Text="When" FontWeight="SemiBold" Margin="0,12,0,6"/>
+              <TextBox x:Name="TimeInput" MaxLength="100" AutomationProperties.Name="When" TextChanged="PreviewTime"/>
+              <TextBlock x:Name="TimeHint" Style="{StaticResource Muted}" Margin="0,5,0,9"/>
+              <TextBlock x:Name="FormHint" Foreground="#A52F62" Margin="0,0,0,5"/>
+              <StackPanel Orientation="Horizontal">
+                <Button Content="Save routine" Style="{StaticResource Solid}" Click="SaveRoutine"/>
+                <Button Content="Cancel" Margin="7,0,0,0" Click="CancelRoutine"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <StackPanel Name="JobList"/>
+          <TextBlock Style="{StaticResource Muted}" Text="Dot runs routines while it’s open. Missed runs catch up once when you return." Margin="2,0,0,15"/>
+          <DockPanel Margin="0,0,0,9">
+            <Button Name="ClearHistory" Content="Clear" DockPanel.Dock="Right" Click="ClearRuns" Padding="10,5"/>
+            <TextBlock Style="{StaticResource Heading}" Text="Activity" VerticalAlignment="Center"/>
+          </DockPanel>
+          <StackPanel Name="Runs"/>
+          <TextBlock Text="Local notes" Style="{StaticResource Heading}" Margin="0,14,0,9"/>
+          <StackPanel Name="Notes"/>
+        </StackPanel>
+      </ScrollViewer>
+      <ScrollViewer x:Name="SettingsView" Grid.Row="2" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+        <StackPanel Margin="0,0,5,0">
+          <Border Style="{StaticResource Box}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Heading}" Text="Privacy and voice" FontSize="16"/>
+              <CheckBox Name="PrivateSwitch" Content="Private mode" HorizontalAlignment="Left" Margin="0,10,0,4"/>
+              <TextBlock x:Name="CaptureDescription" Style="{StaticResource Muted}"/>
+              <CheckBox Name="ControlSwitch" Content="Allow local computer control" Margin="0,10,0,4"/>
+              <CheckBox Name="HandsFreeSwitch" Content="Open apps by voice" Margin="0,7,0,4"/>
+              <TextBlock Name="ControlHint" Style="{StaticResource Muted}"/>
+              <CheckBox Name="VoiceSwitch" Content="Enable microphone and voice" Margin="0,11,0,0" Click="ToggleSound"/>
+              <Border Name="VoiceTestCard" Background="White" CornerRadius="12" Padding="10" Margin="0,9,0,0">
+                <StackPanel>
+                  <DockPanel>
+                    <Button Name="VoiceTest" Content="Test voice" Click="TestVoice" DockPanel.Dock="Left" Margin="0,0,10,0"
+                            Background="{StaticResource Wash}" Foreground="{StaticResource Violet}" Padding="11,7"/>
+                    <TextBlock Name="VoiceTestHint" Style="{StaticResource Muted}" VerticalAlignment="Center" Text="See what Dot hears. No actions run."/>
+                  </DockPanel>
+                  <TextBlock Name="VoiceTestResult" Foreground="{StaticResource Ink}" AutomationProperties.LiveSetting="Polite" Margin="0,7,0,0">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                        <Style.Triggers>
+                          <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </StackPanel>
+              </Border>
+              <CheckBox Name="Speak" Content="Read chat replies aloud" Margin="0,11,0,0" Click="SpeakChanged"/>
+              <StackPanel Margin="0,11,0,0">
+                <CheckBox Name="WakeSwitch" Content="Listen for “Hey Dot” offline" Click="WakeChanged" Margin="0,0,0,4"/>
+                <TextBlock Name="WakeHint" Style="{StaticResource Muted}"/>
+                <DockPanel Margin="0,8,0,0">
+                  <TextBlock Text="Sensitivity" FontSize="13" Margin="0,0,10,0"/>
+                  <TextBlock DockPanel.Dock="Right" Text="{Binding ElementName=WakeSensitivity,Path=Value,StringFormat={}{0:0}}" FontSize="13" Width="26" TextAlignment="Right"/>
+                  <Slider Minimum="0" Maximum="100" Value="50" IsSnapToTickEnabled="True" TickFrequency="5" Name="WakeSensitivity" AutomationProperties.Name="Wake sensitivity"/>
+                </DockPanel>
+                <Button x:Name="TrialButton" Content="Test 10 times" Click="TrialClicked" IsEnabled="False" Margin="0,9,0,0" HorizontalAlignment="Left" Padding="10,6"/>
+                <TextBlock x:Name="TrialResult" Style="{StaticResource Muted}" Margin="0,4,0,0"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border Name="GoogleCard" Style="{StaticResource Box}" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="16,14">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Heading}" Text="Google" FontSize="16"/>
+              <CheckBox Name="GoogleSwitch" Content="Enable Google online" Margin="0,9,0,6"/>
+              <TextBlock Style="{StaticResource Muted}" Margin="0,0,0,14" Text="Screen access, chat files and PC control pause."/>
+              <StackPanel Name="Accounts"/>
+              <StackPanel Name="GoogleForm">
+                <Button Name="ConnectButton" Click="Connect" Height="45" BorderThickness="1" BorderBrush="#373737"
+                        Foreground="#1F1F1F" Background="White" AutomationProperties.Name="Continue with Google">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Google Identity's light sign-in asset, showing the original full-color mark. -->
+                    <Border Width="20" Height="20" Margin="0,1,10,0" RenderOptions.BitmapScalingMode="HighQuality">
+                      <Border.Background>
+                        <ImageBrush ImageSource="/Dot;component/Google/GoogleIcon.png" ViewboxUnits="RelativeToBoundingBox" Viewbox=".225,.225,.55,.55"/>
+                      </Border.Background>
+                    </Border>
+                    <TextBlock Text="Continue with Google" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+                <TextBlock Text="or" HorizontalAlignment="Center" Foreground="#343434" FontSize="13" Margin="0,14"/>
+                <Grid Height="49">
+                  <TextBox Name="GoogleEmail" IsUndoEnabled="False" ContextMenu="{x:Null}" SpellCheck.IsEnabled="False"
+                           AutomationProperties.Name="Email" MaxLength="254" KeyDown="GoogleEmailKeyDown"
+                           Foreground="#202020" Background="#F2F2F2" BorderBrush="Transparent" BorderThickness="1"
+                           Padding="10,20,10,4" FontSize="15" VerticalContentAlignment="Center"/>
+                  <TextBlock Text="EMAIL" FontFamily="Consolas" FontSize="11" Foreground="#313131" IsHitTestVisible="False"
+                             Margin="11,6,0,0" VerticalAlignment="Top"/>
+                </Grid>
+                <Button Name="EmailButton" Click="Connect" Content="Continue with email" Foreground="White"
+                        Background="#2B2B2B" Height="45" FontSize="16" Margin="0,20,0,0"/>
+                <TextBlock Style="{StaticResource Muted}" Text="Both options open Google in your browser."
+                           HorizontalAlignment="Center" TextAlignment="Center" Margin="0,10,0,0"/>
+              </StackPanel>
+              <Button Name="CancelLogin" Click="CancelGoogleLogin" Content="Cancel sign-in" Visibility="Collapsed" Height="42"/>
+              <TextBlock Name="GoogleStatus" Foreground="{StaticResource Violet}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                    <Style.Triggers>
+                      <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+              <StackPanel Name="GooglePermissions" Margin="0,12,0,0">
+                <TextBlock FontWeight="SemiBold" Text="Optional access" Margin="0,0,0,8"/>
+                <CheckBox Name="ReadServices" Content="Include read-only services" Margin="0,0,0,9"/>
+                <CheckBox Name="SendMailGrant" Content="Allow sending Gmail" Margin="0,0,0,9"/>
+                <CheckBox Name="CreateEventGrant" Content="Allow creating Calendar events" Margin="0,0,0,8"/>
+                <TextBlock Style="{StaticResource Muted}" Text="Leave all off for sign-in only. Signing in again replaces this account’s previous access."/>
+              </StackPanel>
+              <Border Background="#F7F7FC" CornerRadius="12" Margin="0,10,0,0" Padding="11,9">
+                <StackPanel>
+                  <StackPanel Name="GoogleSetup" Margin="0,0,0,8">
+                    <TextBlock FontWeight="SemiBold" Text="One-time setup" Margin="0,0,0,4"/>
+                    <TextBlock Style="{StaticResource Muted}" Text="Create a Google Desktop app client, save its JSON file to D:\ and import it here."/>
+                  </StackPanel>
+                  <WrapPanel>
+                    <Button Name="GoogleGuide" Content="Setup guide" Click="Guide" Foreground="{StaticResource Violet}" Background="{StaticResource Wash}" Padding="10,6"/>
+                    <Button Name="ImportButton" Click="Import" Content="Import JSON" Margin="7,0,0,0" Background="White" Padding="10,6"/>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
+              <StackPanel Name="GoogleActions">
+                <WrapPanel Margin="0,10,0,0">
+                  <Button Name="MailButton" Content="Write email" Click="ComposeMail" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}"/>
+                  <Button Name="EventButton" Content="New event" Click="CreateEvent" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}" Margin="6,0,0,0"/>
+                </WrapPanel>
+                <TextBlock Style="{StaticResource Muted}" Text="Dot shows you the complete draft before sending or creating anything." Margin="0,5,0,0"/>
+              </StackPanel>
+              <StackPanel Name="AccountPanel" Margin="0,10,0,0">
+                <TextBlock Text="Use for chat and new routines" Style="{StaticResource Muted}" Margin="0,0,0,4"/>
+                <ComboBox Name="AccountPicker" SelectionChanged="AccountChanged"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Box}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Heading}" Text="Local AI" FontSize="16"/>
+              <DockPanel Margin="0,9,0,6">
+                <Button DockPanel.Dock="Right" Content="Refresh" Click="ReloadModels" Margin="6,0,0,0" />
+                <ComboBox Name="ModelPicker" SelectionChanged="ModelChanged" AutomationProperties.Name="Ollama model"/>
+              </DockPanel>
+              <TextBlock Name="ModelStatus" Style="{StaticResource Muted}" Text="Select an installed Ollama model."/>
+              <TextBlock Text="Preferred online provider" FontWeight="SemiBold" Margin="0,12,0,5"/>
+              <ComboBox Name="Preferred" SelectionChanged="PreferredChanged" AutomationProperties.Name="Preferred online provider"/>
+              <TextBlock Text="Chat stays local. Online requests require your key and approval. Check your provider’s free quota first." Style="{StaticResource Muted}" Margin="0,6,0,0"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Box}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Heading}" Text="Desktop" FontSize="16"/>
+              <CheckBox x:Name="AutoStart" Content="Start Dot when I sign in" Margin="0,11,0,10" Click="StartupChanged"/>
+              <TextBlock x:Name="Keys" Style="{StaticResource Muted}"/>
+              <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <Button Content="Help" Click="HelpClicked"/>
+                <Button Content="Hide all" Margin="7,0,0,0" Click="HideAll"/>
+                <Button Content="Quit Dot" Margin="7,0,0,0" Click="Quit"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+      <Grid x:Name="ListeningView" Visibility="Collapsed">
+        <StackPanel VerticalAlignment="Center" Margin="18">
+          <Grid Width="160" Height="130">
+            <Ellipse Width="130" Height="130" Fill="#157268FF"/>
+            <Ellipse Width="114" Height="114" Fill="#189675FE"/>
+            <Grid Name="VoiceOrb" Width="98" Height="98" RenderTransformOrigin=".5,.5">
+              <Grid.RenderTransform><ScaleTransform x:Name="Pulse"/></Grid.RenderTransform>
+            </Grid>
+          </Grid>
+          <TextBlock Name="VoiceState" Text="Listening…" FontSize="24" TextAlignment="Center" FontWeight="SemiBold" Margin="0,12,0,6" AutomationProperties.LiveSetting="Polite"/>
+          <DockPanel HorizontalAlignment="Center" Margin="0,0,0,7">
+            <TextBlock Text="Mic level" Foreground="{StaticResource Secondary}" FontSize="12" Margin="0,0,8,0"/>
+            <Border Background="#E8E7F7" CornerRadius="4" Width="116" Height="7" VerticalAlignment="Center">
+              <Border Background="{StaticResource Violet}" CornerRadius="4" RenderTransformOrigin="0,0.5">
+                <Border.RenderTransform><ScaleTransform x:Name="MicLevel" ScaleX="0"/></Border.RenderTransform>
+              </Border>
+            </Border>
+          </DockPanel>
+          <TextBlock Name="ListeningHint" Text="Pause when you’re done. Review your words before sending." Style="{StaticResource Muted}" MaxWidth="258" TextAlignment="Center"/>
+          <Button Content="Cancel" Click="Dictate" HorizontalAlignment="Center" Padding="24,9" Margin="0,17,0,0"/>
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>
