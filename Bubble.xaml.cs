@@ -131,6 +131,14 @@ public partial class Bubble : Window, IDisposable
     internal void PositionPanel()
     {
         var work = WorkArea();
+        if (panel.IsFullScreenProvider && !panel.IsListening)
+        {
+            panel.Left = work.Left;
+            panel.Top = work.Top;
+            panel.Width = work.Width;
+            panel.Height = work.Height;
+            return;
+        }
         panel.Height = Math.Min(panel.IsListening ? 376 : 652, work.Height);
         panel.Width = Math.Min(panel.IsListening ? 354 : 426, work.Width);
         double x = Left + Width / 2 > work.Left + work.Width / 2 ? Left - panel.Width + 6 : Left + Width - 6;

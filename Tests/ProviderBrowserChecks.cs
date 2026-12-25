@@ -39,10 +39,18 @@ internal static class ProviderBrowserChecks
         Check(badge.Contains("accounts.google.com", StringComparison.Ordinal) && !badge.Contains("secret123", StringComparison.Ordinal),
             "host badge strips query strings");
 
-        // Attach script safely serializes quotes and newlines without breaking JS string literals
+        // Attach script safely serializes quotes and includes paste, file-input, and drop attachment hooks
         string script = ProviderBrowserPolicy.BuildComposerAttachScript("QUJD", "Line 1\n\"quoted\" </script>");
-        Check(script.Contains("QUJD", StringComparison.Ordinal) && script.Contains("\\u0022quoted\\u0022", StringComparison.Ordinal),
-            "attach script JSON-encodes prompt safely");
+        Check(script.Contains("QUJD", StringComparison.Ordinal) &&
+            script.Contains("\\u0022quoted\\u0022", StringComparison.Ordinal) &&
+            script.Contains("attached-paste", StringComparison.Ordinal) &&
+            script.Contains("attached-input", StringComparison.Ordinal) &&
+            script.Contains("attached-drop", StringComparison.Ordinal),
+            "attach script JSON-encodes prompt safely with all attach strategies");
+
+        string imageOnly = ProviderBrowserPolicy.BuildComposerAttachScript("QUJD", null);
+        Check(imageOnly.Contains("QUJD", StringComparison.Ordinal) && imageOnly.Contains("dot-screenshot.png", StringComparison.Ordinal),
+            "attach script supports direct image-only attachment");
 
         Console.WriteLine("PASS ProviderBrowserPolicy confinement and script helpers");
     }

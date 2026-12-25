@@ -94,6 +94,7 @@ internal static class ProviderBrowserPolicy
   const findComposer = () => {
     const selectors = [
       '#prompt-textarea',
+      'rich-textarea .ql-editor[contenteditable="true"]',
       'rich-textarea [contenteditable="true"]',
       'div.ProseMirror[contenteditable="true"]',
       '[contenteditable="true"][role="textbox"]',
@@ -105,34 +106,61 @@ internal static class ProviderBrowserPolicy
     }
     return null;
   };
-  let attached = false;
+  let status = '';
+  const composer = findComposer();
   if (b64) {
     const raw = atob(b64);
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const file = new File([bytes], 'dot-screen.png', { type: 'image/png' });
-    const dt = new DataTransfer();
-    dt.items.add(file);
-    const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
-    for (const input of inputs) {
+    const file = new File([bytes], 'dot-screenshot.png', { type: 'image/png' });
+    if (composer) {
       try {
-        input.files = dt.files;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        attached = true;
-        break;
+        composer.focus();
+        const dtPaste = new DataTransfer();
+        dtPaste.items.add(file);
+        const pasteEv = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dtPaste });
+        if (pasteEv.clipboardData && pasteEv.clipboardData.files && pasteEv.clipboardData.files.length > 0 && !composer.dispatchEvent(pasteEv)) {
+          status = 'attached-paste';
+        }
       } catch {}
     }
-    const target = findComposer() || document.activeElement;
-    if (!attached && target) {
+    if (!status) {
+      const scope = composer?.closest('form, fieldset, main') || document;
+      const seen = new Set();
+      const candidates = [];
+      for (const el of [...scope.querySelectorAll('input[type="file"]'), ...document.querySelectorAll('input[type="file"]')]) {
+        if (!seen.has(el)) { seen.add(el); candidates.push(el); }
+      }
+      const acceptsImage = (el) => {
+        const a = (el.getAttribute('accept') || '').toLowerCase();
+        return !a || a.includes('image') || a.includes('png') || a.includes('*');
+      };
+      for (const input of candidates.filter(acceptsImage).concat(candidates.filter(el => !acceptsImage(el)))) {
+        try {
+          if (input.disabled) continue;
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files');
+          if (desc && desc.set) desc.set.call(input, dt.files);
+          else input.files = dt.files;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          status = 'attached-input';
+          break;
+        } catch {}
+      }
+    }
+    if (!status && composer) {
       try {
-        target.focus();
-        const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
-        target.dispatchEvent(paste);
-        attached = true;
+        const dtDrop = new DataTransfer();
+        dtDrop.items.add(file);
+        for (const name of ['dragenter', 'dragover', 'drop']) {
+          composer.dispatchEvent(new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: dtDrop }));
+        }
+        status = 'attached-drop';
       } catch {}
     }
   }
-  const composer = findComposer();
   if (promptText && composer) {
     composer.focus();
     if (composer.tagName === 'TEXTAREA') {
@@ -145,9 +173,9 @@ internal static class ProviderBrowserPolicy
       document.execCommand('insertText', false, promptText);
       composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: promptText }));
     }
-    return attached ? 'attached-and-filled' : 'filled';
+    return status ? status + '-and-filled' : 'filled';
   }
-  if (attached) return 'attached';
+  if (status) return status;
   return composer ? 'no-image' : 'no-composer';
 })();
 """;

@@ -1,29 +1,13 @@
 using System;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using Dot.Online;
 
 namespace Dot;
 
 internal static class ComposerChecks
 {
-    sealed class MockProvider : HttpMessageHandler
-    {
-        internal int Count;
-        internal string Body = "";
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Count++;
-            Body = await request.Content!.ReadAsStringAsync(ct);
-            return new(HttpStatusCode.OK) { Content = new StringContent("""{"output":[{"type":"message","content":[{"type":"output_text","text":"Mock answer"}]}]}""") };
-        }
-    }
-
     internal static void Run(PanelWindow p, Action<string> snap)
     {
         static void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -31,66 +15,77 @@ internal static class ComposerChecks
         {
             if (!ok) throw new Exception("Composer check failed: " + detail);
         }
+
         Click(p.TabChat);
         p.Input.Text = "Local draft";
         Check(p.ChatView.IsVisible && !p.ProviderView.IsVisible, "local default");
+        Check(Math.Abs(p.Width - 426) < 1, "local starts compact");
+
         var view = p.ProviderView;
         view.SetBrowserTestsOffline();
-        var mock = new MockProvider();
-        view.Images.Dispose();
-        view.Images = new ReviewedImageProvider(mock);
+        int attachCalls = 0;
+        string lastProvider = "", lastPayload = "";
+        view.DirectAttachOverride = b64 =>
+        {
+            attachCalls++;
+            lastProvider = view.Provider;
+            lastPayload = b64;
+            return Task.FromResult(true);
+        };
+
+        var work = SystemParameters.WorkArea;
         Click(p.AskGPT);
         p.UpdateLayout();
-        Check(p.ModeText.Text == "Online" && !p.ChatView.IsVisible && view.Question.Text == "", "local draft isolated");
-        Check(view.BrowserPane.IsVisible && !view.Sheet.IsVisible, "virtual browser opens by default");
-        Check(view.BrowserHost.Text.Contains("chatgpt.com", StringComparison.Ordinal), "virtual browser shows provider host");
+        Check(p.ModeText.Text == "Online" && !p.ChatView.IsVisible && view.BrowserPane.IsVisible && !view.Sheet.IsVisible,
+            "ChatGPT virtual browser opens directly");
+        Check(view.FindName("Approval") == null && view.FindName("Question") == null, "no review chat UI in virtual browser");
+        Check(p.Width >= work.Width - 20 && p.Height >= work.Height - 20, "ChatGPT expands full screen");
+        Check(view.BrowserHost.Text.Contains("chatgpt.com", StringComparison.Ordinal), "ChatGPT host shown");
         snap("ProviderBrowser");
-        view.Question.Text = "Check this browser prompt";
-        Click(view.Review);
-        Check(view.Approval.IsVisible && view.Destination.Text.Contains("Virtual browser", StringComparison.Ordinal),
-            "browser mode review preview");
-        Click(view.Back);
-        view.Question.Clear();
-        Click(view.ExpandButton);
-        Check(p.Width > 500, "expand button widens virtual browser");
-        Click(view.ExpandButton);
-        Check(Math.Abs(p.Width - 426) < 0.5, "narrow button restores width");
-        Click(view.ApiTab);
+
+        var shot1 = PrivacyChecks.Example().Picture!;
+        string payload1 = Convert.ToBase64String(shot1.Bytes);
+        Check(view.AttachScreenshotAsync(shot1).GetAwaiter().GetResult(), "direct attach to ChatGPT succeeds");
+        Check(attachCalls == 1 && lastProvider == "OpenAI" && lastPayload == payload1, "attached directly to ChatGPT");
+        Check(shot1.Bytes.All(x => x == 0), "ChatGPT screenshot buffer cleared after attach");
+
         Click(view.Account);
+        p.UpdateLayout();
         snap("ProviderLogin");
-        view.ApiKey.Password = "test-fixture";
-        view.Remember.IsChecked = false;
-        Click(view.UseKey);
-        Check(!view.WatchButton.IsEnabled && view.Attach.IsEnabled, "signed out manual image only");
-        view.Question.Text = "What is this?";
-        var shot = PrivacyChecks.Example().Picture!;
-        string payload = Convert.ToBase64String(shot.Bytes);
-        view.AttachManual(shot);
-        Click(view.Review);
-        snap("ProviderReview");
-        Check(view.Exact.Text == view.Question.Text && view.Frame.Source == shot.Preview && mock.Count == 0, "review before send");
-        Click(view.Back);
-        Check(mock.Count == 0, "back never sends");
-        Click(view.Review);
-        Click(view.Approve);
-        Check(mock.Count == 1 && mock.Body.Contains("What is this?") && !mock.Body.Contains("Local draft") &&
-            mock.Body.Replace("\\u002B","+").Contains(payload), "only approved bytes and question");
-        Check(shot.Bytes.All(x => x == 0) && view.Frame.Source == null, "approved image released");
+        Click(view.GoogleTab);
+        p.UpdateLayout();
+        snap("ProviderGoogle");
+        Click(view.CloseSheet);
+
         Click(p.AskGemini);
         p.UpdateLayout();
-        Check(view.Question.Text == "" && view.ApiKey.Password == "" && view.BrowserPane.IsVisible &&
-            view.BrowserHost.Text.Contains("gemini.google.com", StringComparison.Ordinal), "fresh Gemini virtual browser");
-        Click(view.Account);
-        Click(view.GoogleTab);
-        snap("ProviderGoogle");
+        Check(view.BrowserPane.IsVisible && view.BrowserHost.Text.Contains("gemini.google.com", StringComparison.Ordinal),
+            "Gemini virtual browser opens");
+        Check(p.Width >= work.Width - 20 && p.Height >= work.Height - 20, "Gemini opens full screen");
+        var shot2 = PrivacyChecks.Example().Picture!;
+        Check(view.AttachScreenshotAsync(shot2).GetAwaiter().GetResult() && attachCalls == 2 && lastProvider == "Gemini",
+            "direct attach to Gemini succeeds");
+        Check(shot2.Bytes.All(x => x == 0), "Gemini screenshot buffer cleared");
+
         Click(p.AskClaude);
         p.UpdateLayout();
-        Check(view.BrowserPane.IsVisible && view.BrowserHost.Text.Contains("claude.ai", StringComparison.Ordinal) &&
-            view.Identity.Text == "" && !view.WatchButton.IsEnabled, "fresh Claude virtual browser");
-        Click(p.TabOnline);
-        Check(!view.IsVisible && p.OnlineView.IsVisible, "legacy Online still available");
-        Click(p.TabChat);
-        Check(p.Input.Text == "Local draft" && p.ChatView.IsVisible, "return to local with original input");
-        p.Input.Clear();
+        Check(view.BrowserPane.IsVisible && view.BrowserHost.Text.Contains("claude.ai", StringComparison.Ordinal),
+            "Claude virtual browser opens");
+        Check(p.Width >= work.Width - 20 && p.Height >= work.Height - 20, "Claude opens full screen");
+        Check(view.Identity.Text == "" && !view.WatchButton.IsEnabled, "Watch stays locked until Gmail verified");
+        var shot3 = PrivacyChecks.Example().Picture!;
+        Check(view.AttachScreenshotAsync(shot3).GetAwaiter().GetResult() && attachCalls == 3 && lastProvider == "Claude",
+            "direct attach to Claude succeeds");
+        Check(shot3.Bytes.All(x => x == 0), "Claude screenshot buffer cleared");
+
+        Click(view.ExpandButton);
+        Check(Math.Abs(p.Width - 426) < 0.5 && Math.Abs(p.Height - 652) < 0.5, "Windowed button restores compact panel");
+        Click(view.ExpandButton);
+        Check(p.Width >= work.Width - 20 && p.Height >= work.Height - 20, "Full screen button restores full screen");
+
+        Click(p.AskLocal);
+        p.UpdateLayout();
+        Check(p.ChatView.IsVisible && !p.ProviderView.IsVisible && Math.Abs(p.Width - 426) < 0.5 && Math.Abs(p.Height - 652) < 0.5,
+            "returning to Local restores compact window");
     }
 }
