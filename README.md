@@ -23,6 +23,6 @@ If Dot is installed, launch `D:\wt\Dot\out\Dot.exe`. A second launch brings the 
 
 **Local** uses Ollama on your PC. [Skydive Watch and selected regions](docs/guide.md#screen-questions) work without a Google account.
 
-**ChatGPT** (OpenAI API), **Gemini** and **Claude** each need their own API key. [Set up a provider](docs/guide.md#online-chat-in-the-composer) to send text or attach a PNG or JPEG while signed out of Google. Verifying your Gmail address for this session also enables Watch with **Private: ON**. Review the provider, question and optional single image before approving each send. The live feed stays on your PC. Provider fees may apply.
+**ChatGPT**, **Gemini** and **Claude** open in Dot’s isolated **Virtual browser** so you can sign in with your own email and password (confined strictly to those three providers and their SSO sign-in pages), or switch to **API key** mode. [Set up a provider](docs/guide.md#online-chat-in-the-composer) to attach a PNG or JPEG while signed out of Google, or verify your Gmail address for **Watch window** with **Private: ON**. Review the exact prompt and single image before approving each send. The live feed stays on your PC.
 
 **Before a meeting**, check **Private: ON** and [test from a second device](docs/guide.md#private-window). Some recorders can still show Dot. Browser sign-in pages and other apps can appear in screen shares. Press **Ctrl + Alt + H** to hide Dot and its orb.

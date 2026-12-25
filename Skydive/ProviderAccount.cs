@@ -20,6 +20,7 @@ public partial class ProviderAsk
             Model.Text = model;
             Remember.IsChecked = prefs.ProviderKeyIds.ContainsKey(Provider);
             ApiLabel.Text = Provider + " API key" + (key.Length > 0 ? " · leave blank to keep it" : "");
+            ClearBrowser.IsEnabled = !browserMode || Provider.Length > 0;
             Compose.Visibility = Visibility.Collapsed;
             Sheet.Visibility = Visibility.Visible;
         }
@@ -62,6 +63,7 @@ public partial class ProviderAsk
             if (remember && !StoreKey(candidate, selected)) return;
             key = candidate;
             model = selected;
+            browserMode = false;
             ShowComposer();
             Status.Text = remember ? "Key saved in Windows Credential Manager."
                 : "Temporary key. Saved credentials are unchanged.";
@@ -178,5 +180,19 @@ public partial class ProviderAsk
     {
         SignOut();
         Status.Text = "Signed out of Watch on this device.";
+    }
+
+    async void ClearBrowserClick(object sender, RoutedEventArgs e)
+    {
+        if (!Active || !KeyPage.IsVisible || operation != null) return;
+        if (!PrivatePrompt.Confirm(Window.GetWindow(this),
+            "Clear signed-in ChatGPT, Gemini, and Claude cookies stored inside Dot’s virtual browser?", "Clear logins")
+            || !Active || !KeyPage.IsVisible) return;
+        await RunAsync("Clear browser logins", async ct =>
+        {
+            ct.ThrowIfCancellationRequested();
+            await browser.ClearLoginsAsync();
+            Status.Text = "Virtual browser logins cleared.";
+        });
     }
 }

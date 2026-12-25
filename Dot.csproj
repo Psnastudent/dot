@@ -19,6 +19,7 @@
     <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="2.1.11" />
     <PackageReference Include="Whisper.net" Version="1.9.6" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <Compile Remove="Tests/**;**/*Checks.cs;WebTools/**" />
     <None Remove="Tests/**" />
     <InternalsVisibleTo Include="Dot.Tests" />

@@ -35,11 +35,27 @@ internal static class ComposerChecks
         p.Input.Text = "Local draft";
         Check(p.ChatView.IsVisible && !p.ProviderView.IsVisible, "local default");
         var view = p.ProviderView;
+        view.SetBrowserTestsOffline();
         var mock = new MockProvider();
         view.Images.Dispose();
         view.Images = new ReviewedImageProvider(mock);
         Click(p.AskGPT);
+        p.UpdateLayout();
         Check(p.ModeText.Text == "Online" && !p.ChatView.IsVisible && view.Question.Text == "", "local draft isolated");
+        Check(view.BrowserPane.IsVisible && !view.Sheet.IsVisible, "virtual browser opens by default");
+        Check(view.BrowserHost.Text.Contains("chatgpt.com", StringComparison.Ordinal), "virtual browser shows provider host");
+        snap("ProviderBrowser");
+        view.Question.Text = "Check this browser prompt";
+        Click(view.Review);
+        Check(view.Approval.IsVisible && view.Destination.Text.Contains("Virtual browser", StringComparison.Ordinal),
+            "browser mode review preview");
+        Click(view.Back);
+        view.Question.Clear();
+        Click(view.ExpandButton);
+        Check(p.Width > 500, "expand button widens virtual browser");
+        Click(view.ExpandButton);
+        Check(Math.Abs(p.Width - 426) < 0.5, "narrow button restores width");
+        Click(view.ApiTab);
         Click(view.Account);
         snap("ProviderLogin");
         view.ApiKey.Password = "test-fixture";
@@ -61,11 +77,16 @@ internal static class ComposerChecks
             mock.Body.Replace("\\u002B","+").Contains(payload), "only approved bytes and question");
         Check(shot.Bytes.All(x => x == 0) && view.Frame.Source == null, "approved image released");
         Click(p.AskGemini);
-        Check(view.Question.Text == "" && view.ApiKey.Password == "" && view.Sheet.IsVisible, "fresh Gemini settings");
+        p.UpdateLayout();
+        Check(view.Question.Text == "" && view.ApiKey.Password == "" && view.BrowserPane.IsVisible &&
+            view.BrowserHost.Text.Contains("gemini.google.com", StringComparison.Ordinal), "fresh Gemini virtual browser");
+        Click(view.Account);
         Click(view.GoogleTab);
         snap("ProviderGoogle");
         Click(p.AskClaude);
-        Check(view.Sheet.IsVisible && view.Identity.Text == "" && !view.WatchButton.IsEnabled, "fresh Claude settings");
+        p.UpdateLayout();
+        Check(view.BrowserPane.IsVisible && view.BrowserHost.Text.Contains("claude.ai", StringComparison.Ordinal) &&
+            view.Identity.Text == "" && !view.WatchButton.IsEnabled, "fresh Claude virtual browser");
         Click(p.TabOnline);
         Check(!view.IsVisible && p.OnlineView.IsVisible, "legacy Online still available");
         Click(p.TabChat);

@@ -219,7 +219,8 @@ internal static class Program
             Verify(googleStub.Calls == 2 && googleStub.Writes == 0, "only token exchange and identity request");
             Console.WriteLine("PASS Google chooser, email prefill, approval, cancellation and sign-in only");
             SkydiveChecks.CheckPanel(panel, prefs, google, () => signInUrl, Snap);
-            ComposerChecks.Run(panel, Snap);
+            ProviderBrowserChecks.Run();
+        ComposerChecks.Run(panel, Snap);
             Console.WriteLine("PASS isolated composer, manual screenshot approval, key isolation and cleanup");
             if (liveOcr)
             {

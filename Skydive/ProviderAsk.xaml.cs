@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Dot.Capture;
 using Dot.Google;
 using Dot.Online;
@@ -15,15 +16,19 @@ namespace Dot.Skydive;
 
 public partial class ProviderAsk : UserControl, IDisposable
 {
-    sealed record ReviewPacket(OutboundText Message, ScreenShot? Picture, bool FromWatch);
+    sealed record ReviewPacket(string ProviderName, OutboundText? ApiMessage, Uri Destination,
+        string QuestionText, ScreenShot? Picture, bool FromWatch, bool ToBrowser);
+
     ReviewPacket? pending;
     ScreenShot? manual;
     SkydiveWatch watch = null!;
+    ProviderBrowser browser = null!;
     readonly TextProvider text = new();
     internal ReviewedImageProvider Images { get; set; } = new();
     internal string Provider { get; private set; } = "";
     string Label => Provider == "OpenAI" ? "ChatGPT" : Provider;
     string model = "", key = "", verified = "";
+    bool browserMode = true, expanded;
     Func<bool> available = null!;
     Action<string> audit = null!;
     Action refresh = null!, save = null!, refreshAccounts = null!;
@@ -39,7 +44,7 @@ public partial class ProviderAsk : UserControl, IDisposable
     public ProviderAsk() => InitializeComponent();
 
     internal void Initialize(Preferences preferences, GoogleService service, Action saveSettings,
-        Action<string> log, Func<bool> enabled, Action transferChanged, Action refreshGoogle)
+        Action<string> log, Func<bool> enabled, Action transferChanged, Action refreshGoogle, string? webDataDirectory = null)
     {
         prefs = preferences;
         google = service;
@@ -50,8 +55,14 @@ public partial class ProviderAsk : UserControl, IDisposable
         refreshAccounts = refreshGoogle;
         watch = new SkydiveWatch(CanWatch, audit);
         watch.Changed += UpdateWatch;
+        browser = new ProviderBrowser(WebHost, UpdateBrowserUrl, msg => Status.Text = msg, audit)
+        {
+            UserDataFolder = webDataDirectory ?? ""
+        };
         IsVisibleChanged += (_, _) => { if (!IsVisible) StopScreenWatch(); };
     }
+
+    internal void SetBrowserTestsOffline() => browser.EmbeddedBrowserEnabled = false;
 
     internal void Enter(string provider)
     {
@@ -60,13 +71,16 @@ public partial class ProviderAsk : UserControl, IDisposable
         key = "";
         try { key = prefs.ReadProviderKey(provider) ?? ""; }
         catch (InvalidOperationException) { }
+        browserMode = true;
         Heading.Text = Label;
-        Hint.Text = $"Ask {Label} anything…";
         AccountTitle.Text = Label + " account";
-        Website.Content = "Open " + Label + " sign-in in browser";
-        BrowserHint.Text = "Browser sign-in is separate. Answers here require an API key. Check your free quota first.";
+        Website.Content = "System browser";
+        BrowserHint.Text = "Virtual browser saves login cookies inside Dot on this PC.";
+        BrowserPlaceholderTitle.Text = Label + " virtual browser";
+        BrowserPlaceholderUrl.Text = ProviderBrowserPolicy.HomeUrl(provider);
+        BrowserPlaceholder.Visibility = Visibility.Visible;
+        _ = browser.ShowProviderAsync(provider);
         ShowComposer();
-        if (key.Length == 0) AccountClick(Account, new RoutedEventArgs());
     }
 
     internal void Leave()
@@ -74,6 +88,8 @@ public partial class ProviderAsk : UserControl, IDisposable
         operation?.Cancel();
         operation = null;
         StopScreenWatch();
+        browser?.ClosePopups();
+        SetExpanded(false);
         ClearReview();
         RemoveManual();
         Email.Clear();
@@ -92,13 +108,73 @@ public partial class ProviderAsk : UserControl, IDisposable
         Email.Clear();
         Sheet.Visibility = Approval.Visibility = Visibility.Collapsed;
         Compose.Visibility = Visibility.Visible;
-        ModelName.Text = model;
-        Empty.Visibility = Show(Answer.Text.Length == 0);
-        Answer.Visibility = Show(Answer.Text.Length > 0);
+        UpdateModeUi();
         UpdateWatch();
-        Status.Text = key.Length == 0 ? "Add an API key under Account to send." : "Only the next approved request goes online.";
-        Question.Focus();
+        if (browserMode)
+            Status.Text = "Virtual browser · sign in on the page or send a watched screen below.";
+        else
+            Status.Text = key.Length == 0 ? "Add an API key under Account to send." : "Only the next approved request goes online.";
+        if (!browserMode) Question.Focus();
     }
+
+    void UpdateModeUi()
+    {
+        BrowserPane.Visibility = Show(browserMode);
+        ApiPane.Visibility = Show(!browserMode);
+        var wash = (Brush)FindResource("Wash");
+        var violet = (Brush)FindResource("Violet");
+        var muted = new SolidColorBrush(Color.FromRgb(90, 86, 114));
+        BrowserTab.Background = browserMode ? wash : Brushes.White;
+        BrowserTab.Foreground = browserMode ? violet : muted;
+        ApiTab.Background = browserMode ? Brushes.White : wash;
+        ApiTab.Foreground = browserMode ? muted : violet;
+        Hint.Text = browserMode ? $"Optional prompt to attach to {Label}…" : $"Ask {Label} anything…";
+        ModelName.Text = browserMode
+            ? "Web session · isolated on this PC"
+            : model;
+        Empty.Visibility = Show(!browserMode && Answer.Text.Length == 0);
+        Answer.Visibility = Show(!browserMode && Answer.Text.Length > 0);
+    }
+
+    void UpdateBrowserUrl(string url)
+    {
+        BrowserHost.Text = ProviderBrowserPolicy.HostBadge(url);
+        BrowserBack.IsEnabled = browser?.CanGoBack == true;
+        if (browser?.IsReady == true) BrowserPlaceholder.Visibility = Visibility.Collapsed;
+    }
+
+    void ModeClick(object sender, RoutedEventArgs e)
+    {
+        if (!Active || operation != null || pending != null) return;
+        bool wantBrowser = sender == BrowserTab;
+        if (wantBrowser == browserMode) return;
+        browserMode = wantBrowser;
+        ShowComposer();
+        if (browserMode && Provider.Length > 0) _ = browser.ShowProviderAsync(Provider);
+    }
+
+    void ExpandClick(object sender, RoutedEventArgs e) => SetExpanded(!expanded);
+
+    void SetExpanded(bool wide)
+    {
+        expanded = wide;
+        ExpandButton.Content = wide ? "Narrow" : "Wide";
+        if (Window.GetWindow(this) is not PanelWindow win) return;
+        var area = SystemParameters.WorkArea;
+        double targetWidth = wide ? Math.Min(760, Math.Max(426, area.Width - 32)) : 426;
+        double targetHeight = wide ? Math.Min(740, Math.Max(652, area.Height - 40)) : 652;
+        double rightEdge = win.Left + win.Width;
+        win.Width = targetWidth;
+        win.Height = targetHeight;
+        if (win.Left >= area.Left && win.Left + win.Width > area.Right)
+            win.Left = Math.Max(area.Left + 12, Math.Min(rightEdge - targetWidth, area.Right - targetWidth - 12));
+        if (win.Top >= area.Top && win.Top + win.Height > area.Bottom)
+            win.Top = Math.Max(area.Top + 12, area.Bottom - targetHeight - 12);
+    }
+
+    void BrowserBackClick(object sender, RoutedEventArgs e) => browser?.GoBack();
+    async void BrowserHomeClick(object sender, RoutedEventArgs e) { if (Active) await browser.GoHomeAsync(); }
+    void BrowserReloadClick(object sender, RoutedEventArgs e) => browser?.Reload();
 
     void ShowBusy(bool busy)
     {
@@ -242,12 +318,44 @@ public partial class ProviderAsk : UserControl, IDisposable
     {
         if (!Compose.IsVisible || operation != null || pending != null) return;
         if (!Active) { Status.Text = "Finish the previous operation first."; return; }
+        if (watch.IsPaused) { Status.Text = "Resume Watch or stop it to send without Watch."; return; }
+
+        if (browserMode)
+        {
+            string promptText = Question.Text.Trim();
+            if (!watch.IsWatching && manual == null && promptText.Length == 0)
+            {
+                Status.Text = "Attach a screenshot, turn on Watch, or type a prompt below to review.";
+                return;
+            }
+            var destUri = new Uri(ProviderBrowserPolicy.HomeUrl(Provider));
+            if (!watch.IsWatching)
+            {
+                Preview(new(Provider, null, destUri, Question.Text, manual, false, true));
+                return;
+            }
+            WindowPrivacy.VerifyAll();
+            if (!CanWatch() || !watch.IsWatching) { Status.Text = "Watch needs verified private mode."; return; }
+            string snapshotQuestion = Question.Text;
+            Status.Text = "Reading the window on this PC…";
+            await RunAsync("Watch preview", async ct =>
+            {
+                var shot = await watch.CaptureAsync(ct);
+                if (ct.IsCancellationRequested || !CanWatch() || !watch.IsWatching || snapshotQuestion != Question.Text)
+                {
+                    Clear(shot);
+                    throw new OperationCanceledException();
+                }
+                Preview(new(Provider, null, destUri, snapshotQuestion, shot, true, true));
+            });
+            return;
+        }
+
         if (key.Length == 0) { AccountClick(Account, e); return; }
-        if (watch.IsPaused) { Status.Text = "Resume Watch or stop it to send text alone."; return; }
         OutboundText message;
         try { message = new(Provider, model, Question.Text); }
         catch (ArgumentException error) { Status.Text = error.Message; return; }
-        if (!watch.IsWatching) { Preview(new(message, manual, false)); return; }
+        if (!watch.IsWatching) { Preview(new(Provider, message, message.Destination, message.Text, manual, false, false)); return; }
         WindowPrivacy.VerifyAll();
         if (!CanWatch() || !watch.IsWatching) { Status.Text = "Watch needs verified private mode."; return; }
         Status.Text = "Reading the window on this PC…";
@@ -259,7 +367,7 @@ public partial class ProviderAsk : UserControl, IDisposable
                 Clear(shot);
                 throw new OperationCanceledException();
             }
-            Preview(new(message, shot, true));
+            Preview(new(Provider, message, message.Destination, message.Text, shot, true, false));
         });
     }
 
@@ -267,16 +375,18 @@ public partial class ProviderAsk : UserControl, IDisposable
     {
         pending = packet;
         var image = packet.Picture;
-        Destination.Text = $"{Label} · {packet.Message.Model}\n{packet.Message.Destination.Host}";
+        Destination.Text = packet.ToBrowser
+            ? $"{Label} · Virtual browser\n{packet.Destination.Host}"
+            : $"{Label} · {packet.ApiMessage!.Model}\n{packet.Destination.Host}";
         Frame.Source = image?.Preview;
         PictureScroll.Visibility = Show(image != null);
         PreviewRow.Height = image == null ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
         SetZoom(false);
-        Exact.Text = packet.Message.Text;
+        Exact.Text = packet.QuestionText;
         Exact.ScrollToHome();
         Contents.Text = image == null ? "Only this question will be sent." :
-            $"Question + one {image.Width} × {image.Height} PNG. Click the image to zoom. Check for private details.";
-        Status.Text = packet.FromWatch ? "Watching locally · preview frozen for this request." : "No history or account details are included.";
+            $"Prompt + one {image.Width} × {image.Height} PNG. Click the image to zoom. Check for private details.";
+        Status.Text = packet.FromWatch ? "Watching locally · preview frozen for this request." : "Only this approved item goes to the provider.";
         Compose.Visibility = Visibility.Collapsed;
         Approval.Visibility = Visibility.Visible;
         audit(Provider + " review opened");
@@ -285,13 +395,13 @@ public partial class ProviderAsk : UserControl, IDisposable
 
     void SetZoom(bool full)
     {
-        Frame.Stretch = full ? System.Windows.Media.Stretch.None : System.Windows.Media.Stretch.Uniform;
+        Frame.Stretch = full ? Stretch.None : Stretch.Uniform;
         PictureScroll.HorizontalScrollBarVisibility = PictureScroll.VerticalScrollBarVisibility =
             full ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         PictureScroll.ScrollToHome();
     }
 
-    void ToggleZoom(object sender, RoutedEventArgs e) => SetZoom(Frame.Stretch != System.Windows.Media.Stretch.None);
+    void ToggleZoom(object sender, RoutedEventArgs e) => SetZoom(Frame.Stretch != Stretch.None);
 
     void ClearReview()
     {
@@ -312,14 +422,40 @@ public partial class ProviderAsk : UserControl, IDisposable
     async void ApproveClick(object sender, RoutedEventArgs e)
     {
         if (!Active || !Approval.IsVisible || operation != null || pending is not { } packet) return;
-        var message = packet.Message;
-        if (message.Provider != Provider || message.Model != model || message.Text != Exact.Text ||
-            message.Text != Question.Text || Frame.Source != packet.Picture?.Preview || key.Length == 0) return;
+        if (packet.ProviderName != Provider || packet.QuestionText != Exact.Text ||
+            packet.QuestionText != Question.Text || Frame.Source != packet.Picture?.Preview) return;
         if (packet.FromWatch)
         {
             WindowPrivacy.VerifyAll();
             if (pending != packet || !CanWatch() || !watch.IsWatching) { StopScreenWatch(); return; }
         }
+
+        if (packet.ToBrowser)
+        {
+            pending = null;
+            manual = null;
+            ClearReview();
+            RemoveManual();
+            ShowComposer();
+            Status.Text = "Adding approved items to " + Label + " page…";
+            try
+            {
+                await RunAsync(Provider + " virtual browser attach", async ct =>
+                {
+                    string base64 = packet.Picture == null ? "" : Convert.ToBase64String(packet.Picture.Bytes);
+                    bool inserted = await browser.SendToPageAsync(base64, packet.QuestionText);
+                    ct.ThrowIfCancellationRequested();
+                    Question.Clear();
+                    Status.Text = inserted
+                        ? "Placed in " + Label + " page. Press Enter or click Send there to submit."
+                        : "Open a signed-in chat on " + Label + " first, or attach from the page.";
+                });
+            }
+            finally { Clear(packet.Picture); }
+            return;
+        }
+
+        if (packet.ApiMessage is not { } message || message.Model != model || key.Length == 0) return;
         // Consume the approval before awaiting network I/O. Only the frozen image can be sent.
         pending = null;
         manual = null;
@@ -348,7 +484,8 @@ public partial class ProviderAsk : UserControl, IDisposable
     {
         SignOut();
         Leave();
-        watch.Dispose();
+        browser?.Dispose();
+        watch?.Dispose();
         text.Dispose();
         Images.Dispose();
     }

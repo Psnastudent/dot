@@ -73,23 +73,22 @@ Windows OCR runs first. When text is missing or insufficient for a visual questi
 
 ## Online chat in the composer
 
-Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Select a provider for an online question. Your existing chat subscription and your Google sign-in are separate from API access. Check the provider’s current limits and charges before sending a request. You can keep using Local without a provider account.
+Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Select **ChatGPT**, **Gemini** or **Claude** to open Dot’s isolated **Virtual browser** for that provider, or switch to **API key** mode inside Dot.
 
-| Chat option | Official site | API key setup |
+| Chat option | Virtual browser home | API key setup |
 | --- | --- | --- |
 | ChatGPT | [ChatGPT](https://chatgpt.com/) | [OpenAI API keys](https://platform.openai.com/api-keys) |
 | Gemini | [Gemini](https://gemini.google.com/) | [Google AI Studio keys](https://aistudio.google.com/apikey) |
 | Claude | [Claude](https://claude.ai/) | [Anthropic Console keys](https://console.anthropic.com/settings/keys) |
 
-1. Choose **ChatGPT**, **Gemini** or **Claude**. The **Account** panel opens on first use. Select **Account** again to change the setup.
-2. Open **API key**. Use the provider’s official site to get a key for its API. Browser sign-in alone does not authorize API requests in Dot. Stop sharing your screen before opening the browser and enter passwords or passkeys only on the provider’s site.
-3. Enter the key in Dot and choose a model ID. For screenshots, choose a model that accepts images. Select **Save in Windows Credential Manager** if you want to reuse the key, then **Use key**. Keep keys out of chat, screenshots and source files. Repeat setup for each provider you use.
+1. Choose **ChatGPT**, **Gemini** or **Claude**. **Virtual browser** opens by default so you can log in with your own email, password, or SSO inside Dot’s embedded view (`chatgpt.com`, `gemini.google.com`, `claude.ai` plus official sign-in pages only; external websites and file downloads are blocked). Session cookies stay inside `D:\wt\Dot\out\data\web-browser`. Choose **Wide** when you want more room, or **Account → Clear browser logins** to reset saved web sessions.
+2. To use the API instead of the web page, switch to **API key** (or **Account → API key**), enter your provider API key and model ID, optionally select **Save in Windows Credential Manager**, and choose **Use key**.
 
 ### Send text or a screenshot while signed out
 
-1. Select **ChatGPT**, **Gemini** or **Claude**. With that provider configured, type a question. Use **Attach screenshot** to include one PNG or JPEG you choose yourself. This works while signed out of Google.
-2. Select **Review**. Check the provider, full question and image, if attached. Make sure the preview contains only what you want to share. Cancel to make a change.
-3. Choose **Approve & send** to send this request. Each new request needs another review. The provider can process the content you approve under its own policies.
+1. Select **ChatGPT**, **Gemini** or **Claude**. In either **Virtual browser** or **API key** mode, attach one PNG or JPEG with **Attach screenshot** (this works while signed out of Google) and optionally type a prompt.
+2. Select **Review**. Check the provider, full prompt and image. Cancel to make a change.
+3. Choose **Approve & send**. In Virtual browser mode, Dot inserts the approved image and text into the active web composer without auto-submitting; in API mode, Dot sends the approved request and displays the reply.
 
 ### Verify Gmail for Watch
 
@@ -97,7 +96,7 @@ Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Se
 2. Choose **Continue with Google**. Leave the email field blank to choose an account, or enter your primary `@gmail.com` or `@googlemail.com` address first to prefill Google’s page. Review the request before opening the browser. An email hint may appear in browser history.
 3. Complete sign-in on `accounts.google.com`. Dot checks Google’s verified address and any email you typed. This identity check requests only `openid email`. It keeps the verified address in memory for this session. Existing Gmail and Calendar permissions are unchanged.
 4. Select **Watch window** and bring the window you want to discuss into view. Ask a question and choose **Review**. Inspect the destination, image and text before choosing **Approve & send**. One approved request includes at most one image. Window changes stay local and there is no live video stream to the provider.
-5. Use **Pause**, **Resume** or **Stop** to control Watch. The verified Gmail address works across all three providers until you choose **Sign out**, lock Windows or exit Dot. Each provider still requires its own API key.
+5. Use **Pause**, **Resume** or **Stop** to control Watch. The verified Gmail address works across all three providers until you choose **Sign out**, lock Windows or exit Dot. You can send approved frames into either a signed-in **Virtual browser** session or **API key** mode.
 
 **Try a safe preview** with a text editor showing “Example error 404”. Ask “What does this mean?” and cancel at the preview. Check that you can still attach a screenshot after signing out. If sign-in fails, check that the Google Desktop client is available and the primary address matches the account you chose.
 

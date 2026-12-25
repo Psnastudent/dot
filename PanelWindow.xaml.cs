@@ -68,7 +68,7 @@ public partial class PanelWindow : Window, IDisposable
         ProviderView.Initialize(prefs, google, () => prefs.Save(directory), Audit,
             () => !disposed && !sessionLocked && !picking && login == null && googleRequests == 0 &&
                 !SkydiveView.IsGoogleBusy && !OnlineView.IsSending && WindowState != WindowState.Minimized,
-            () => { if (!disposed) RefreshAccess(); }, RefreshAccounts);
+            () => { if (!disposed) RefreshAccess(); }, RefreshAccounts, Path.Combine(directory, "web-browser"));
         Preferred.ItemsSource = Dot.Online.OutboundText.Models.Keys;
         Preferred.SelectedItem = prefs.PreferredProvider;
         OnlineView.TransferChanged += () => { if (!disposed) Audit(OnlineView.IsSending ? "Online request started" : "Online request ended"); };
