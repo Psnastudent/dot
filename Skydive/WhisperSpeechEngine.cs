@@ -20,7 +20,7 @@ internal sealed record WhisperModelOption(string FileName, string DisplayName, s
 internal sealed class WhisperSpeechEngine : IDisposable
 {
     internal const string DefaultPrompt =
-        "Dot, Chrome, Spotify, WhatsApp, pattu podu, adutha pattu, niruthu, open pannu, close pannu, moodu, thirappu, anuppu, volume kora, athigam pannu.";
+        "Dot, Chrome, Spotify, WhatsApp, song, pattu, play pannu, pattu podu, adutha pattu, niruthu, open pannu, close pannu, moodu, anuppu, volume kora, athigam pannu.";
 
     internal static readonly WhisperModelOption[] SupportedModels =
     [

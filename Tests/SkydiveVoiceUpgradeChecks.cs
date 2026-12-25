@@ -24,6 +24,10 @@ internal static class SkydiveVoiceUpgradeChecks
             "normalize panno to pannu");
         Check(SkydivePhonetics.NormalizeTranscript("அடுத்த பாட்டு").Contains("adutha pattu", StringComparison.OrdinalIgnoreCase),
             "map Tamil Unicode command script");
+        Check(SkydivePhonetics.NormalizeTranscript("Sanga playpane.").Contains("song", StringComparison.OrdinalIgnoreCase),
+            "normalize Sanga playpane");
+        Check(SkydivePhonetics.NormalizeTranscript("Song pe pane.").Contains("song play pannu", StringComparison.OrdinalIgnoreCase),
+            "normalize Song pe pane");
 
         // 2. Phonetic name matching for Indian English & Tamil names
         Check(SkydivePhonetics.ScoreNameMatch("Santhosh", "Santos") >= 85, "Santos -> Santhosh");
@@ -48,6 +52,26 @@ internal static class SkydiveVoiceUpgradeChecks
             "Tanglish artist songs on Spotify");
         Check(SkydiveParser.Parse("pattu podu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
             "Tanglish play media");
+        Check(SkydiveParser.Parse("Sanga playpane.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
+            "real voice slip: Sanga playpane");
+        Check(SkydiveParser.Parse("Patu play pannu.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
+            "real voice slip: Patu play pannu");
+        Check(SkydiveParser.Parse("Songa play pannu.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
+            "real voice slip: Songa play pannu");
+        Check(SkydiveParser.Parse("Song pe pane.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
+            "real voice slip: Song pe pane");
+        Check(SkydiveParser.Parse("spotify la pattu podu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
+            "Tanglish generic song on Spotify plays media");
+        Check(SkydiveParser.Parse("vera song podu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_next" },
+            "Tanglish another song -> next track");
+        Check(SkydiveParser.Parse("sanga stop pannu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" },
+            "Tanglish songa stop -> pause");
+        Check(SkydiveParser.Parse("chrome ah open pannu", false, false) is { Intent: SkydiveIntent.OpenApp, Target: "Chrome" },
+            "Tanglish accusative -ah app open");
+        Check(SkydiveParser.Parse("keezha thallu", false, false) is { Intent: SkydiveIntent.Scroll, Amount: < 0 },
+            "Tanglish keezha thallu scroll down");
+        Check(SkydiveParser.Parse("volume kammi", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "volume_down" },
+            "Tanglish short volume kammi");
         Check(SkydiveParser.Parse("adutha pattu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_next" },
             "Tanglish next song");
         Check(SkydiveParser.Parse("munnadi pattu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_prev" },

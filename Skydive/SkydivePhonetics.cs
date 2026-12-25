@@ -5,10 +5,25 @@ using System.Text.RegularExpressions;
 
 namespace Dot.Skydive;
 
-/// <summary>Phonetic normalization and Indian-English / Tamil slang command cleanup for local Whisper transcripts.</summary>
+/// <summary>Phonetic normalization and Indian-English / Tamil slang word-set repair for local Whisper transcripts.</summary>
 internal static class SkydivePhonetics
 {
     private const RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    internal static readonly string[] SongNouns =
+        ["song", "songs", "songa", "sanga", "songu", "sangu", "pattu", "patu", "paatu", "paattu", "paata", "patta", "paadal", "music", "track", "audio"];
+
+    internal static readonly string[] PlayVerbs =
+        ["play", "podu", "podo", "pannu", "pane", "panne", "thodangu", "resume", "start"];
+
+    internal static readonly string[] PauseVerbs =
+        ["niruthu", "nirthu", "stop", "pause", "close", "moodu", "mudu", "cut", "vendam", "pothum"];
+
+    internal static readonly string[] NextWords =
+        ["adutha", "next", "mathu", "maathu", "vera", "innoru", "skip", "change"];
+
+    internal static readonly string[] PrevWords =
+        ["munnadi", "pinnadi", "previous", "prev", "back"];
 
     private static readonly (string Tamil, string Roman)[] TamilScriptPhrases =
     [
@@ -17,9 +32,12 @@ internal static class SkydivePhonetics
         ("முன்னாடி பாட்டு", "munnadi pattu"),
         ("முந்தைய பாட்டு", "munnadi pattu"),
         ("பாட்டு போடு", "pattu podu"),
+        ("பாட்டுப் போடு", "pattu podu"),
         ("பட்டு போடு", "pattu podu"),
+        ("பாட்டு பிளே பண்ணு", "pattu play pannu"),
         ("பாட்டு நிறுத்து", "pattu niruthu"),
         ("பாடல் போடு", "pattu podu"),
+        ("ப்ளே பண்ணு", "play pannu"),
         ("நிறுத்து", "niruthu"),
         ("ஓபன் பண்ணு", "open pannu"),
         ("திற", "open pannu"),
@@ -47,23 +65,28 @@ internal static class SkydivePhonetics
 
         // App & Chrome profile recognition fixes (frequent Indian-English Whisper mishearings)
         text = Regex.Replace(text, @"\b(?:propine|profying|profyle|propile|pro\s+file|pro\s+fine|bro\s+file|bro\s+fine)\b", "profile", Opt);
-        text = Regex.Replace(text, @"\b(?:sportify|spot\s+ify|spoti\s+fy|spotifi|spot\s+if\s+i)\b", "spotify", Opt);
-        text = Regex.Replace(text, @"\byou\s+tube\b", "youtube", Opt);
-        text = Regex.Replace(text, @"\b(?:chat\s+g\s*p\s*t|chat\s+dbt|chat\s+gpd|sad\s+gpt)\b", "chatgpt", Opt);
+        text = Regex.Replace(text, @"\b(?:sportify|spot\s+ify|spoti\s+fy|spotifi|spot\s+if\s+i)(?:ah|a)?\b", "spotify", Opt);
+        text = Regex.Replace(text, @"\byou\s+tube(?:ah|a)?\b", "youtube", Opt);
+        text = Regex.Replace(text, @"\b(?:chat\s+g\s*p\s*t|chat\s+dbt|chat\s+gpd|sad\s+gpt)(?:ah|a)?\b", "chatgpt", Opt);
         text = Regex.Replace(text, @"\banti\s+gravity\b", "antigravity", Opt);
         text = Regex.Replace(text, @"\b(?:claud|clawed|clod)\b", "claude", Opt);
         text = Regex.Replace(text, @"\bjemini\b", "gemini", Opt);
-        text = Regex.Replace(text, @"\b(?:whatsap|vatsap|whatsappp)\b", "whatsapp", Opt);
+        text = Regex.Replace(text, @"\b(?:whatsap|vatsap|whatsappp)(?:ah|a)?\b", "whatsapp", Opt);
+        text = Regex.Replace(text, @"\bchrom(?:aa|a)\b", "chrome", Opt);
         text = Regex.Replace(text, @"\b(?<lead>open|launch|start|close|go to|message|msg|chat|on|in|ku)\s+what'?s\s+up\b", "${lead} whatsapp", Opt);
         text = Regex.Replace(text, @"\bwhat'?s\s+up\s+(?<tail>open|close|message|msg|chat|la|ku|anuppu|pannu)\b", "whatsapp ${tail}", Opt);
 
-        // Tanglish verb/noun phonetic cleanup
+        // Split common English+Tamil fused Whisper tokens ("playpane", "pe pane", "openpan", "stoppane")
+        text = Regex.Replace(text, @"\b(?:play|pe|pay|pla)\s*(?:pann?u|pane|panne|panu|pan|pen|pennu|panna|panno|pano)\b", "play pannu", Opt);
+        text = Regex.Replace(text, @"\b(?<verb>open|close|stop|pause|mute|click|press|send|type|scroll|search|explain|check|restart|refresh)\s*(?:pann?u|pane|panne|panu|pan|pen|panno|pano)\b", "${verb} pannu", Opt);
+
+        // General Tanglish verb/direction phonetic cleanup
         text = Regex.Replace(text, @"\b(?:panno|pano|pannunga|pannuda|panu)\b", "pannu", Opt);
         text = Regex.Replace(text, @"\b(?:podo|podunga|poduda|podu da)\b", m => m.Value.Contains("da", StringComparison.OrdinalIgnoreCase) ? "podu da" : "podu", Opt);
-        text = Regex.Replace(text, @"\b(?:niruthunga|nirthu|neruthu|neeruthu)\b", "niruthu", Opt);
-        text = Regex.Replace(text, @"\b(?:aduthu|adhutha|adutha)\b", "adutha", Opt);
-        text = Regex.Replace(text, @"\b(?:munnadi|munnadhi|munthaya)\b", "munnadi", Opt);
-        text = Regex.Replace(text, @"\b(?:pinnadi|pinnadhi)\b", "pinnadi", Opt);
+        text = Regex.Replace(text, @"\b(?:niruthunga|nirthu|neruthu|neeruthu|nirothu)\b", "niruthu", Opt);
+        text = Regex.Replace(text, @"\b(?:aduthu|adhutha|aduthe|adutta|adutha)\b", "adutha", Opt);
+        text = Regex.Replace(text, @"\b(?:munnadi|munadi|munnadhi|munthaya)\b", "munnadi", Opt);
+        text = Regex.Replace(text, @"\b(?:pinnadi|pinadi|pinnadhi)\b", "pinnadi", Opt);
         text = Regex.Replace(text, @"\b(?:anuppunga|anupu)\b", "anuppu", Opt);
         text = Regex.Replace(text, @"\b(?:moodunga|mudu|mudunga)\b", "moodu", Opt);
         text = Regex.Replace(text, @"\b(?:thirappunga|thirapu|therappu)\b", "thirappu", Opt);
@@ -71,17 +94,34 @@ internal static class SkydivePhonetics
         text = Regex.Replace(text, @"\b(?:kaattunga|kaatu|kattu)\b", "kaattu", Opt);
         text = Regex.Replace(text, @"\b(?:sollunga|solu)\b", "sollu", Opt);
         text = Regex.Replace(text, @"\b(?:korai|kurai)\b", "kora", Opt);
-        text = Regex.Replace(text, @"\b(?:adhigam|athikam|jasthi|jasti)\b", "athigam", Opt);
-        text = Regex.Replace(text, @"\b(?:keezha|keela)\b", "keezha", Opt);
-        text = Regex.Replace(text, @"\b(?:mela|maela)\b", "mela", Opt);
+        text = Regex.Replace(text, @"\b(?:adhigam|athikam|jasthi|jasti|jaasthi)\b", "athigam", Opt);
+        text = Regex.Replace(text, @"\b(?:yeththu|yethu)\b", "ethu", Opt);
+        text = Regex.Replace(text, @"\b(?:keezha|keela|keelay)\b", "keezha", Opt);
+        text = Regex.Replace(text, @"\b(?:mela|maela|melay)\b", "mela", Opt);
+        text = Regex.Replace(text, @"\btallu\b", "thallu", Opt);
         text = Regex.Replace(text, @"\b(?:vendam|venam|vena|vendaa)\b", m => m.Value.Equals("vena", StringComparison.OrdinalIgnoreCase) ? "vena" : "vendam", Opt);
 
-        // "paatu/paattu" -> "pattu", and "part two/part to/batu/patto" -> "pattu" near song/media verbs
-        text = Regex.Replace(text, @"\b(?:paattu|paatu|pattu)\b", "pattu", Opt);
+        // Tamil song words & attached accusative suffixes ("Patu", "Paattu", "Songa", "Sanga" near command verbs)
+        text = Regex.Replace(text, @"\b(?:paattu|paatu|pattu|patu|patta|paata|paataa|pataa)\b", "pattu", Opt);
         text = Regex.Replace(text, @"\b(?:part\s+(?:two|to|2)|batu|patto)\b(?=\s+(?:podu|pannu|niruthu|mathu|play|pause|stop|skip|change))", "pattu", Opt);
-        text = Regex.Replace(text, @"(?<=\b(?:adutha|munnadi|pinnadi|innoru)\s)\b(?:part\s+(?:two|to|2)|batu|patto)\b", "pattu", Opt);
+        text = Regex.Replace(text, @"(?<=\b(?:adutha|munnadi|pinnadi|innoru|vera)\s)\b(?:part\s+(?:two|to|2)|batu|patto)\b", "pattu", Opt);
+        text = Regex.Replace(text, @"\b(?:song-?(?:ah|a)|songa|songu|songs-?(?:ah|a))\b", "song", Opt);
+        text = Regex.Replace(text, @"\b(?:sanga|sangu|sangaa)\b(?=\s+(?:play|podu|pannu|pane|stop|pause|niruthu|mathu|close|skip|change)\b)", "song", Opt);
+        text = Regex.Replace(text, @"(?<=\b(?:adutha|munnadi|pinnadi|innoru|vera|play|next|previous|skip|stop|pause)\s)\b(?:sanga|sangu|sangaa)\b", "song", Opt);
 
         return Regex.Replace(text, @"\s+", " ").Trim();
+    }
+
+    internal static int ScoreWordAgainstSet(string token, string[] words)
+    {
+        int best = 0;
+        foreach (string w in words)
+        {
+            int s = ScoreNameMatch(w, token);
+            if (s > best) best = s;
+            if (best == 100) break;
+        }
+        return best;
     }
 
     internal static int ScoreNameMatch(string candidate, string query)
@@ -163,7 +203,6 @@ internal static class SkydivePhonetics
                  .Replace('m', 'n');
         }
 
-        // Collapse long Indian vowel spellings ("aa/ee/oo" -> "a/i/u") and double consonants
         s = s.Replace("ee", "i", StringComparison.Ordinal)
              .Replace("oo", "u", StringComparison.Ordinal);
         if (s.EndsWith('h') && s.Length > 3) s = s[..^1];
@@ -179,7 +218,7 @@ internal static class SkydivePhonetics
         return sb.ToString();
     }
 
-    private static string[] Tokenize(string s) =>
+    internal static string[] Tokenize(string s) =>
         s.ToLowerInvariant().Split([' ', ',', '.', '-', '_', ':', '"', '\'', '(', ')'], StringSplitOptions.RemoveEmptyEntries);
 
     private static int EditDistance(string a, string b)

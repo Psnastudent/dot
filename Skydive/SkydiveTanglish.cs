@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Dot.Skydive;
 
-/// <summary>Deterministic parser for Tamil slang / Tanglish voice commands into SkydiveActions.</summary>
+/// <summary>Deterministic + phonetic parser for Tamil slang / Tanglish voice commands into SkydiveActions.</summary>
 internal static class SkydiveTanglish
 {
     private const RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
@@ -69,12 +69,12 @@ internal static class SkydiveTanglish
         }
 
         // Volume & Media controls
-        if (Regex.IsMatch(lower, @"^(?:(?:volume|sound|satham)\s+(?:ethu|athigam\s+pannu|koodu|up\s+pannu)|athigam\s+pannu)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:(?:volume|sound|satham)\s+(?:ethu|athigam(?:\s+pannu)?|koodu|up\s+pannu|jasti)|athigam\s+pannu)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "volume_up");
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:(?:volume|sound|satham)\s+(?:kora|kammi\s+pannu|down\s+pannu)|konjam\s+kora)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:(?:volume|sound|satham)\s+(?:kora|kammi(?:\s+pannu)?|down\s+pannu)|konjam\s+kora)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "volume_down");
             return true;
@@ -84,42 +84,48 @@ internal static class SkydiveTanglish
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "volume_mute");
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:adutha\s+(?:pattu|song)|next\s+(?:pattu|song)(?:\s+podu)?|(?:pattu|song)\s+mathu|skip\s+pattu|innoru\s+(?:pattu|song))$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:(?:adutha|vera|innoru)\s+(?:pattu|song|music)(?:\s+(?:podu|play\s+pannu))?|next\s+(?:pattu|song)(?:\s+(?:podu|play\s+pannu))?|(?:pattu|song|music)\s+mathu|skip\s+(?:pattu|song))$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_next");
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:munnadi|pinnadi|previous|prev|back)\s+(?:pattu|song)(?:\s+podu)?$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:munnadi|pinnadi|previous|prev|back)\s+(?:pattu|song|music)(?:\s+(?:podu|play\s+pannu))?$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_prev");
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:(?:pattu|song|music)\s+(?:niruthu|stop\s+pannu|pause\s+pannu)|pause\s+pannu)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:(?:pattu|song|music)\s+(?:niruthu|stop\s+pannu|pause\s+pannu|close\s+pannu|vendam)|(?:pause|stop)\s+(?:pattu|song)|pause\s+pannu|music\s+off\s+pannu)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_pause");
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:(?:pattu|song|music)\s+(?:podu|play\s+pannu)|play\s+pannu)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:(?:pattu|song|music)\s+(?:podu|play\s+pannu)|play\s+pannu|spotify\s+play\s+pannu)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play");
             return true;
         }
 
-        // Play specific song/artist on Spotify in Tanglish
-        var spotifyLa = Regex.Match(clean, @"^(?:spotify\s+la\s+(?<song>.+?)\s+(?:podu|play\s+pannu)|(?<song>.+?)\s+(?:pattu\s+)?(?:podu|play\s+pannu)\s+spotify\s+la)$", Opt);
+        // Play specific song/artist on Spotify in Tanglish (empty song fallback -> media_play)
+        var spotifyLa = Regex.Match(clean, @"^(?:spotify\s+la\s+(?<song>.+?)\s+(?:podu|play\s+pannu)|(?<song>.+?)\s+(?:podu|play\s+pannu)\s+spotify\s+la)$", Opt);
         if (spotifyLa.Success)
         {
             string song = CleanSongTail(spotifyLa.Groups["song"].Value);
-            if (song.Length > 0) { action = new SkydiveAction(SkydiveIntent.PlaySpotify, Text: song); return true; }
+            action = song.Length > 0
+                ? new SkydiveAction(SkydiveIntent.PlaySpotify, Text: song)
+                : new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play");
+            return true;
         }
         var pattuSong = Regex.Match(clean, @"^(?<song>.+?)\s+(?:pattu|songs?)\s+(?:podu|play\s+pannu)$|^play\s+pannu\s+(?<song>.+?)$", Opt);
         if (pattuSong.Success)
         {
             string song = CleanSongTail(pattuSong.Groups["song"].Value);
-            if (song.Length > 0) { action = new SkydiveAction(SkydiveIntent.PlaySpotify, Text: song); return true; }
+            action = song.Length > 0
+                ? new SkydiveAction(SkydiveIntent.PlaySpotify, Text: song)
+                : new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play");
+            return true;
         }
 
-        // WhatsApp in Tanglish ("Vidya ku whatsapp anuppu ...", "whatsapp la Vidya ku ... nu anuppu", "Vidya ku chat open pannu")
+        // WhatsApp in Tanglish
         var waBodyNu = Regex.Match(clean, @"^whatsapp\s+la\s+(?<to>.+?)\s+ku\s+(?<body>.+?)(?:\s+nu)?\s+(?:anuppu|message\s+pannu|msg\s+pannu|podu)$", Opt);
         if (waBodyNu.Success)
         {
@@ -145,7 +151,7 @@ internal static class SkydiveTanglish
             return true;
         }
 
-        // Chrome profile SOV ("santhosh profile open pannu" / "santhosh profile ku po")
+        // Chrome profile SOV
         var profileSov = Regex.Match(clean, @"^(?<profile>.+?)\s+profile\s+(?:open\s+pannu|thirappu|podu|select\s+pannu|ku\s+po)$", Opt);
         if (profileSov.Success && !string.IsNullOrWhiteSpace(profileSov.Groups["profile"].Value))
         {
@@ -176,7 +182,7 @@ internal static class SkydiveTanglish
         }
 
         // Screen explanation & AI bridge
-        if (Regex.IsMatch(lower, @"^(?:screen\s+(?:ah\s+)?paaru|screen\s+la\s+enna\s+irukku|enna\s+(?:error|problem)\s+ithu|ithu\s+enna|idhu\s+enna|padichu\s+sollu|explain\s+pannu)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:screen\s+(?:ah\s+)?(?:paaru|kaattu)|screen\s+la\s+enna\s+irukku|enna\s+(?:error|problem|panra)(?:\s+ithu)?|ithu\s+enna(?:\s+error)?|idhu\s+enna(?:\s+error)?|padichu\s+(?:sollu|kaattu)|explain\s+pannu)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.ExplainScreen, Text: clean);
             return true;
@@ -197,12 +203,12 @@ internal static class SkydiveTanglish
             string target = clickMatch.Groups["target"].Value.Trim();
             if (target.Length > 0) { action = new SkydiveAction(SkydiveIntent.ClickTarget, Target: target, Text: "left"); return true; }
         }
-        if (Regex.IsMatch(lower, @"^(?:keezha\s+(?:scroll\s+pannu|po)|scroll\s+down\s+pannu)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?keezha\s+(?:scroll\s+pannu|po|thallu)|^scroll\s+(?:down\s+pannu|keezha)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.Scroll, Amount: -360);
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:mela\s+(?:scroll\s+pannu|po)|scroll\s+up\s+pannu)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?mela\s+(?:scroll\s+pannu|po|thallu)|^scroll\s+(?:up\s+pannu|mela)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.Scroll, Amount: 360);
             return true;
@@ -239,9 +245,37 @@ internal static class SkydiveTanglish
             if (app.Length > 0) { action = new SkydiveAction(SkydiveIntent.OpenApp, Target: app); return true; }
         }
 
+        // Phonetic short-command safety net for muffled Whisper spellings of media commands
+        if (TryPhoneticMediaFallback(lower, out action))
+            return true;
+
+        return false;
+    }
+
+    private static bool TryPhoneticMediaFallback(string lower, out SkydiveAction? action)
+    {
+        action = null;
+        string[] tokens = SkydivePhonetics.Tokenize(lower);
+        if (tokens.Length is < 2 or > 4) return false;
+
+        bool hasSong = false, hasNext = false, hasPrev = false, hasPlay = false, hasPause = false;
+        foreach (string token in tokens)
+        {
+            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.SongNouns) >= 80) hasSong = true;
+            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.NextWords) >= 80) hasNext = true;
+            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PrevWords) >= 80) hasPrev = true;
+            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PlayVerbs) >= 80) hasPlay = true;
+            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PauseVerbs) >= 80) hasPause = true;
+        }
+
+        if (!hasSong) return false;
+        if (hasNext) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_next"); return true; }
+        if (hasPrev) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_prev"); return true; }
+        if (hasPause) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_pause"); return true; }
+        if (hasPlay) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play"); return true; }
         return false;
     }
 
     private static string CleanSongTail(string raw) =>
-        Regex.Replace(raw.Trim(), @"\s+(?:pattu|songs?)$", "", Opt).Trim();
+        Regex.Replace(raw.Trim(), @"^(?:the\s+)?(?:pattu|songs?|music)$|\s+(?:pattu|songs?|music)$", "", Opt).Trim();
 }
