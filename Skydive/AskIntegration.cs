@@ -1,82 +1,78 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
-using WpfScreen = System.Windows.Forms.Screen;
+using Dot.Capture;
 
 namespace Dot;
 
 public partial class PanelWindow
 {
-    bool isFullScreenProvider;
-    Rect compactBounds = new(0, 0, 426, 652);
-    Effect? compactShadow;
-    Brush? compactBackground;
+    bool isWideProvider;
 
-    internal bool IsFullScreenProvider =>
-        ProviderView.Visibility == Visibility.Visible && ProviderView.IsFullScreen;
+    internal bool IsWideProvider =>
+        ProviderView.Visibility == Visibility.Visible && ProviderView.IsWide;
 
-    internal void SetFullScreenProvider(bool fullScreen)
+    internal void SetProviderWide(bool wide)
     {
-        if (fullScreen)
+        isWideProvider = wide;
+        var area = SystemParameters.WorkArea;
+        if (!wide)
         {
-            if (!isFullScreenProvider)
-                compactBounds = new Rect(Left, Top, Width, Height);
-            isFullScreenProvider = true;
-            compactShadow ??= Surface.Effect;
-            compactBackground ??= Surface.Background;
-            Surface.Effect = null;
-            Surface.Background = new SolidColorBrush(Color.FromRgb(248, 249, 253));
-            Surface.Margin = new Thickness(4);
-            Surface.CornerRadius = new CornerRadius(14);
-            MainContent.Margin = new Thickness(12, 8, 12, 8);
-            Rect area = CurrentWorkArea();
-            if (Left > -2000)
+            if (bubble != null && !IsListening && Left > -2000)
             {
-                Left = area.Left;
-                Top = area.Top;
+                bubble.PositionPanel();
+                return;
             }
-            Width = area.Width;
-            Height = area.Height;
+            Width = 426;
+            Height = 652;
             return;
         }
-        if (!isFullScreenProvider) return;
-        isFullScreenProvider = false;
-        Surface.Effect = compactShadow;
-        if (compactBackground != null) Surface.Background = compactBackground;
-        Surface.Margin = new Thickness(13);
-        Surface.CornerRadius = new CornerRadius(26);
-        MainContent.Margin = new Thickness(18, 14, 18, 16);
-        if (bubble != null && !IsListening && Left > -2000)
-        {
-            bubble.PositionPanel();
-            return;
-        }
-        Width = compactBounds.Width >= 300 ? compactBounds.Width : 426;
-        Height = compactBounds.Height >= 300 ? compactBounds.Height : 652;
-        if (Left > -2000)
-        {
-            Left = compactBounds.Left;
-            Top = compactBounds.Top;
-        }
+        double targetWidth = Math.Min(720, Math.Max(426, area.Width - 24));
+        double targetHeight = Math.Min(652, area.Height);
+        double rightEdge = Left + Width;
+        Width = targetWidth;
+        Height = targetHeight;
+        if (Left >= area.Left && Left + Width > area.Right)
+            Left = Math.Max(area.Left + 8, Math.Min(rightEdge - targetWidth, area.Right - targetWidth - 8));
     }
 
-    Rect CurrentWorkArea()
+    internal async Task<ScreenShot?> PickScreenForProviderAsync(CancellationToken ct)
     {
-        if (Left <= -2000) return SystemParameters.WorkArea;
-        var handle = new WindowInteropHelper(this).Handle;
-        if (handle != IntPtr.Zero)
+        if (picking || sessionLocked || disposed || ProviderView.Visibility != Visibility.Visible) return null;
+        voice.Stop();
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, ct);
+        captureSession = session;
+        picking = true;
+        RefreshSensing();
+        bubble?.BeforeCapture();
+        Hide();
+        bubble?.Hide();
+        try
         {
-            var area = WpfScreen.FromHandle(handle).WorkingArea;
-            var source = PresentationSource.FromVisual(this);
-            double sx = source?.CompositionTarget?.TransformFromDevice.M11 ?? 1.0;
-            double sy = source?.CompositionTarget?.TransformFromDevice.M22 ?? 1.0;
-            if (area.Width > 0 && area.Height > 0)
-                return new Rect(area.Left * sx, area.Top * sy, area.Width * sx, area.Height * sy);
+            return await ScreenPicker.PickAsync(session.Token);
         }
-        return SystemParameters.WorkArea;
+        finally
+        {
+            captureSession = null;
+            picking = false;
+            if (!disposed)
+            {
+                if (bubble != null && !bubble.HiddenByUser)
+                {
+                    bubble.Show();
+                    bubble.OpenPanel();
+                }
+                else
+                {
+                    Show();
+                    Activate();
+                }
+                RefreshAccess();
+            }
+        }
     }
 
     void ChooseAssistant(object sender, RoutedEventArgs e)
@@ -92,7 +88,7 @@ public partial class PanelWindow
         ChatView.Visibility = Clear.Visibility = Visibility.Collapsed;
         ProviderView.Visibility = Visibility.Visible;
         ProviderView.Enter(provider);
-        SetFullScreenProvider(ProviderView.IsFullScreen);
+        SetProviderWide(ProviderView.IsWide);
         HighlightAssistant(button);
         Audit("Selected " + provider + " for chat");
         RefreshAccess();

@@ -127,7 +127,7 @@ public partial class PanelWindow : Window, IDisposable
         {
             ProviderView.Leave();
             ProviderView.Visibility = Visibility.Collapsed;
-            SetFullScreenProvider(false);
+            SetProviderWide(false);
         }
         if (tab != TabSkydive) SkydiveView.StopScreenWatch();
         if (tab == TabOnline)

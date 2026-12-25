@@ -73,7 +73,7 @@ Windows OCR runs first. When text is missing or insufficient for a visual questi
 
 ## Online chat in the composer
 
-Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Select **ChatGPT**, **Gemini** or **Claude** to open Dot’s full-screen, isolated **Virtual browser** for that provider. (For API key chats with explicit review before sending, use the **Online** tab.)
+Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Select **ChatGPT**, **Gemini** or **Claude** to open Dot’s isolated **Virtual browser** for that provider right inside Dot’s panel. (For API key chats with explicit review before sending, use the **Online** tab.)
 
 | Chat option | Virtual browser home | API key setup (Online tab) |
 | --- | --- | --- |
@@ -81,13 +81,13 @@ Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Se
 | Gemini | [Gemini](https://gemini.google.com/) | [Google AI Studio keys](https://aistudio.google.com/apikey) |
 | Claude | [Claude](https://claude.ai/) | [Anthropic Console keys](https://console.anthropic.com/settings/keys) |
 
-1. Choose **ChatGPT**, **Gemini** or **Claude**. Dot expands full-screen and opens **Virtual browser** so you can log in with your own email, password, or SSO (`chatgpt.com`, `gemini.google.com`, `claude.ai` plus official sign-in pages only; external websites and file downloads are blocked). Session cookies stay inside `D:\wt\Dot\out\data\web-browser`. Choose **Windowed** to shrink back temporarily, or **Account → Clear browser logins** to reset saved web sessions.
-2. To return to Dot’s compact chat assistant, select **Local** at the bottom.
+1. Choose **ChatGPT**, **Gemini** or **Claude**. Dot stays in its compact panel and opens **Virtual browser** so you can log in with your own email, password, or SSO (`chatgpt.com`, `gemini.google.com`, `claude.ai` plus official sign-in pages only; external websites and file downloads are blocked). Session cookies stay inside `D:\wt\Dot\out\data\web-browser`. Choose **Wide** if you want extra width temporarily, or **Account → Clear browser logins** to reset saved web sessions.
+2. To return to Dot’s local assistant, select **Local** at the bottom.
 
-### Attach a screenshot directly
+### Take or attach a screenshot directly
 
 1. Open **ChatGPT**, **Gemini** or **Claude** and sign in.
-2. Choose **Attach screenshot** in the top bar and pick any PNG or JPEG. Dot inserts the flattened screenshot straight into the active provider’s prompt composer with no intermediate review step.
+2. Click **Take screenshot** to select any region on screen (Dot hides itself during selection and blocks protected windows), or click **Attach screenshot** to choose a PNG or JPEG from disk. Dot inserts the image straight into the active provider’s prompt composer with no intermediate review step.
 
 ### Verify Gmail for Watch
 

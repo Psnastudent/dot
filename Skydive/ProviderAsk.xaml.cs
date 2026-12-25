@@ -15,8 +15,9 @@ public partial class ProviderAsk : UserControl, IDisposable
     SkydiveWatch watch = null!;
     ProviderBrowser browser = null!;
     internal Func<string, Task<bool>>? DirectAttachOverride { get; set; }
+    internal Func<CancellationToken, Task<ScreenShot?>>? CaptureOverride { get; set; }
     internal string Provider { get; private set; } = "";
-    internal bool IsFullScreen { get; private set; } = true;
+    internal bool IsWide { get; private set; }
     string Label => Provider == "OpenAI" ? "ChatGPT" : Provider;
     string verified = "";
     Func<bool> available = null!;
@@ -56,8 +57,8 @@ public partial class ProviderAsk : UserControl, IDisposable
     internal void Enter(string provider)
     {
         Provider = provider;
-        IsFullScreen = true;
-        ExpandButton.Content = "Windowed";
+        IsWide = false;
+        ExpandButton.Content = "Wide";
         Heading.Text = Label;
         AccountTitle.Text = Label + " account";
         Website.Content = "System browser";
@@ -77,8 +78,8 @@ public partial class ProviderAsk : UserControl, IDisposable
         browser?.ClosePopups();
         if (!keepWindowSize)
         {
-            IsFullScreen = false;
-            if (Window.GetWindow(this) is PanelWindow win) win.SetFullScreenProvider(false);
+            IsWide = false;
+            if (Window.GetWindow(this) is PanelWindow win) win.SetProviderWide(false);
         }
         Email.Clear();
         Identity.Text = "";
@@ -93,7 +94,7 @@ public partial class ProviderAsk : UserControl, IDisposable
         Sheet.Visibility = Visibility.Collapsed;
         Compose.Visibility = Visibility.Visible;
         UpdateWatch();
-        Status.Text = "Sign in on " + Label + " or click Attach screenshot to insert an image directly.";
+        Status.Text = "Use Take screenshot or Attach screenshot to insert directly into " + Label + ".";
     }
 
     void UpdateBrowserUrl(string url)
@@ -105,9 +106,9 @@ public partial class ProviderAsk : UserControl, IDisposable
 
     void ExpandClick(object sender, RoutedEventArgs e)
     {
-        IsFullScreen = !IsFullScreen;
-        ExpandButton.Content = IsFullScreen ? "Windowed" : "Full screen";
-        if (Window.GetWindow(this) is PanelWindow win) win.SetFullScreenProvider(IsFullScreen);
+        IsWide = !IsWide;
+        ExpandButton.Content = IsWide ? "Compact" : "Wide";
+        if (Window.GetWindow(this) is PanelWindow win) win.SetProviderWide(IsWide);
     }
 
     void BrowserBackClick(object sender, RoutedEventArgs e) => browser?.GoBack();
@@ -156,7 +157,7 @@ public partial class ProviderAsk : UserControl, IDisposable
     void UpdateWatch()
     {
         bool running = watch.IsWatching, paused = watch.IsPaused;
-        WatchButton.Content = running ? "Pause watch" : paused ? "Resume watch" : "Watch window";
+        WatchButton.Content = running ? "Pause" : paused ? "Resume" : "Watch window";
         WatchButton.IsEnabled = verified.Length > 0;
         SendWatch.Visibility = Show(running);
         StopWatch.Visibility = Show(running || paused);
@@ -175,6 +176,34 @@ public partial class ProviderAsk : UserControl, IDisposable
         if (watch.IsPaused) await watch.ResumeAsync();
         else await watch.StartAsync();
         if (watch.IsWatching) Status.Text = "Watching active window locally. Click Attach screen to insert into " + Label + ".";
+    }
+
+    async void CaptureClick(object sender, RoutedEventArgs e)
+    {
+        if (!Active || !Compose.IsVisible || operation != null) return;
+        string provider = Provider;
+        await RunAsync("Direct region screenshot", async ct =>
+        {
+            ScreenShot? shot;
+            if (CaptureOverride != null)
+                shot = await CaptureOverride(ct);
+            else if (Window.GetWindow(this) is PanelWindow win)
+                shot = await win.PickScreenForProviderAsync(ct);
+            else
+                shot = await ScreenPicker.PickAsync(ct);
+
+            if (shot == null)
+            {
+                if (!ct.IsCancellationRequested) Status.Text = "Screenshot cancelled.";
+                return;
+            }
+            if (ct.IsCancellationRequested || !Active || provider != Provider)
+            {
+                Clear(shot);
+                return;
+            }
+            await AttachScreenshotAsync(shot);
+        });
     }
 
     async void AttachClick(object sender, RoutedEventArgs e)
@@ -219,7 +248,7 @@ public partial class ProviderAsk : UserControl, IDisposable
                 : await browser.SendToPageAsync(b64, null);
             Status.Text = inserted
                 ? "Attached screenshot to " + Label + "."
-                : "Open a signed-in chat on " + Label + " first, then click Attach screenshot.";
+                : "Open a signed-in chat on " + Label + " first, then try again.";
             audit(Provider + (inserted ? " screenshot attached" : " screenshot attach skipped"));
             return inserted;
         }

@@ -12,99 +12,104 @@
     </Style>
   </UserControl.Resources>
   <DockPanel>
-    <DockPanel DockPanel.Dock="Bottom" Margin="2,4,2,0">
-      <Button Name="Cancel" Content="Stop" Click="CancelClick" Visibility="Collapsed" DockPanel.Dock="Right" Padding="8,4" FontSize="12"/>
-      <TextBlock Name="Status" Style="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+    <DockPanel DockPanel.Dock="Bottom" Margin="1,4,1,0">
+      <Button Name="Cancel" Content="Stop" Click="CancelClick" Visibility="Collapsed" DockPanel.Dock="Right" Padding="8,4" FontSize="11.5"/>
+      <TextBlock Name="Status" Style="{StaticResource Muted}" FontSize="11.5" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
     </DockPanel>
     <Grid>
       <DockPanel Name="Compose">
-        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,4">
-            <TextBlock Name="Heading" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0,10,0"/>
-            <Button Name="BrowserBack" Content="Back" Click="BrowserBackClick" Padding="8,4" FontSize="12" IsEnabled="False"/>
-            <Button Name="BrowserHome" Content="Home" Click="BrowserHomeClick" Padding="8,4" Margin="4,0,0,0" FontSize="12"/>
-            <Button Name="BrowserReload" Content="Reload" Click="BrowserReloadClick" Padding="8,4" Margin="4,0,0,0" FontSize="12"/>
-            <Border Background="#EFEDF8" CornerRadius="8" Padding="8,4" Margin="6,0,0,0" VerticalAlignment="Center">
-              <TextBlock Name="BrowserHost" FontSize="11.5" Foreground="#3E3956" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="220"/>
-            </Border>
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
-            <Button Name="Attach" Content="Attach screenshot" Click="AttachClick" Style="{StaticResource Solid}" Padding="11,5" Margin="0,0,5,0"/>
-            <Button Name="SendWatch" Content="Attach screen" Click="SendWatchClick" Padding="9,5" Margin="0,0,5,0" Visibility="Collapsed"
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+          <DockPanel Margin="0,0,0,5">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Name="ExpandButton" Click="ExpandClick" Content="Wide" Padding="7,4" FontSize="11.5" Margin="0,0,4,0"/>
+              <Button Name="Account" Click="AccountClick" Content="Account" Padding="8,4" FontSize="11.5"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Name="Heading" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Margin="1,0,8,0"/>
+              <Button Name="BrowserBack" Content="Back" Click="BrowserBackClick" Padding="6,4" FontSize="11.5" IsEnabled="False"/>
+              <Button Name="BrowserHome" Content="Home" Click="BrowserHomeClick" Padding="6,4" Margin="3,0,0,0" FontSize="11.5"/>
+              <Button Name="BrowserReload" Content="Reload" Click="BrowserReloadClick" Padding="6,4" Margin="3,0,0,0" FontSize="11.5"/>
+            </StackPanel>
+          </DockPanel>
+          <WrapPanel>
+            <Button Name="Capture" Content="Take screenshot" Click="CaptureClick" Style="{StaticResource Solid}" Padding="9,5" FontSize="12" Margin="0,0,4,2"/>
+            <Button Name="Attach" Content="Attach screenshot" Click="AttachClick" Padding="9,5" FontSize="12" Margin="0,0,4,2"/>
+            <Button Name="SendWatch" Content="Attach screen" Click="SendWatchClick" Padding="8,5" FontSize="12" Margin="0,0,4,2" Visibility="Collapsed"
                 Foreground="{StaticResource Violet}" Background="{StaticResource Wash}"/>
-            <Button Name="WatchButton" Content="Watch window" Click="WatchClick" Padding="9,5" Margin="0,0,5,0"
+            <Button Name="WatchButton" Content="Watch window" Click="WatchClick" Padding="8,5" FontSize="12" Margin="0,0,4,2"
                 Foreground="{StaticResource Violet}" Background="{StaticResource Wash}"/>
-            <Button Name="StopWatch" Content="Stop" Click="StopClick" Padding="8,5" Margin="0,0,5,0" Visibility="Collapsed"/>
-            <Button Name="ExpandButton" Click="ExpandClick" Content="Windowed" Padding="9,5" Margin="0,0,5,0"/>
-            <Button Name="Account" Click="AccountClick" Content="Account" Padding="9,5"/>
-          </StackPanel>
-        </WrapPanel>
+            <Button Name="StopWatch" Content="Stop" Click="StopClick" Padding="7,5" FontSize="12" Margin="0,0,4,2" Visibility="Collapsed"/>
+          </WrapPanel>
+        </StackPanel>
         <Grid Name="BrowserPane">
-          <Border Background="White" BorderBrush="#DAD7E9" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
-            <Grid>
-              <StackPanel Name="BrowserPlaceholder" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="28" MaxWidth="460">
-                <TextBlock Name="BrowserPlaceholderTitle" FontWeight="SemiBold" FontSize="19"/>
-                <TextBlock Name="BrowserPlaceholderUrl" Foreground="{StaticResource Violet}" FontSize="13" FontWeight="SemiBold" Margin="0,5,0,0"/>
-                <TextBlock Text="Sign in inside Dot with your email, password, or SSO. External websites stay blocked." Style="{StaticResource Muted}" Margin="0,8,0,0"/>
-              </StackPanel>
-              <Grid Name="WebHost"/>
-            </Grid>
+          <Border Background="White" BorderBrush="#DAD7E9" BorderThickness="1" CornerRadius="14" ClipToBounds="True">
+            <DockPanel>
+              <Border DockPanel.Dock="Top" Background="#F4F2FC" BorderBrush="#E5E1F3" BorderThickness="0,0,0,1" Padding="10,4">
+                <TextBlock Name="BrowserHost" FontSize="11.5" Foreground="#4A4463" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+              </Border>
+              <Grid>
+                <StackPanel Name="BrowserPlaceholder" VerticalAlignment="Center" Margin="20">
+                  <TextBlock Name="BrowserPlaceholderTitle" FontWeight="SemiBold" FontSize="17"/>
+                  <TextBlock Name="BrowserPlaceholderUrl" Foreground="{StaticResource Violet}" FontSize="12.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                  <TextBlock Text="Sign in inside Dot with your email, password, or SSO. External websites stay blocked." Style="{StaticResource Muted}" Margin="0,8,0,0"/>
+                </StackPanel>
+                <Grid Name="WebHost"/>
+              </Grid>
+            </DockPanel>
           </Border>
         </Grid>
       </DockPanel>
-      <Border Name="Sheet" Background="#66181720" CornerRadius="12" Visibility="Collapsed">
-        <Border CornerRadius="21" Background="#181720" Padding="18,12,18,16" MaxWidth="440" MaxHeight="520" VerticalAlignment="Center" HorizontalAlignment="Center" Width="400">
-          <DockPanel>
-            <StackPanel DockPanel.Dock="Top">
-              <Border Background="#625F70" CornerRadius="2" Height="4" Width="46" Margin="0,0,0,7"/>
-              <DockPanel>
-                <Button Name="CloseSheet" DockPanel.Dock="Right" Content="Done" Click="CloseAccount" Style="{StaticResource DarkLink}" Padding="11,4"/>
-                <TextBlock Name="AccountTitle" FontSize="20" Foreground="White" VerticalAlignment="Center" FontWeight="SemiBold"/>
-              </DockPanel>
-              <UniformGrid Rows="1" Margin="0,11,0,6">
-                <Button Name="BrowserTab" Content="Virtual browser" Click="AccountClick" Margin="0,0,3,0"/>
-                <Button Name="GoogleTab" Content="Watch access" Click="AccountClick" Margin="3,0,0,0"/>
-              </UniformGrid>
-            </StackPanel>
-            <ScrollViewer Name="SheetScroll" VerticalScrollBarVisibility="Auto">
-              <Grid Margin="1,0,4,0">
-                <StackPanel Name="BrowserPage">
-                  <TextBlock Name="BrowserHint" Style="{StaticResource DarkLabel}"/>
-                  <UniformGrid Rows="1" Margin="0,8,0,4">
-                    <Button Name="Website" Click="BrowserClick" Style="{StaticResource DarkLink}" Margin="0,0,4,0"/>
-                    <Button Name="ClearBrowser" Content="Clear browser logins" Click="ClearBrowserClick" Style="{StaticResource DarkLink}" Margin="4,0,0,0"/>
-                  </UniformGrid>
-                  <TextBlock Text="Saved cookies stay inside Dot on D:. Use the Online tab anytime for API keys." Style="{StaticResource DarkLabel}"/>
-                </StackPanel>
-                <StackPanel Name="GooglePage" Visibility="Collapsed">
-                  <TextBlock Style="{StaticResource DarkLabel}" Text="Verify Gmail once for this session to unlock Watch window across ChatGPT, Gemini, and Claude."/>
-                  <StackPanel Name="SignedOut">
-                    <TextBlock Style="{StaticResource DarkLabel}" Text="Gmail address (optional)"/>
-                    <TextBox Name="Email" Background="#2A2935" Foreground="White" BorderBrush="#68667B" MaxLength="100" IsUndoEnabled="False" AutomationProperties.Name="Optional Gmail address"/>
-                    <Button Name="GoogleLogin" Click="SignIn" Margin="0,10,0,2" Background="White">
-                      <StackPanel Orientation="Horizontal">
-                        <Image Source="/Dot;component/Google/GoogleIcon.png" Width="18" Height="18" Margin="0,0,8,0"/>
-                        <TextBlock Text="Continue with Google"/>
-                      </StackPanel>
-                    </Button>
-                    <StackPanel Name="Setup">
-                      <TextBlock Style="{StaticResource DarkLabel}" Text="First, import a Google Desktop OAuth client."/>
-                      <UniformGrid Rows="1">
-                        <Button Name="Guide" Click="BrowserClick" Content="Setup guide" Style="{StaticResource DarkLink}" Margin="0,0,4,0"/>
-                        <Button Click="Import" Content="Import JSON" Style="{StaticResource DarkLink}" Margin="4,0,0,0"/>
-                      </UniformGrid>
+      <Border Name="Sheet" CornerRadius="21" Background="#181720" Padding="16,9,16,13" Visibility="Collapsed">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top">
+            <Border Background="#625F70" CornerRadius="2" Height="4" Width="46" Margin="0,0,0,7"/>
+            <DockPanel>
+              <Button Name="CloseSheet" DockPanel.Dock="Right" Content="Done" Click="CloseAccount" Style="{StaticResource DarkLink}" Padding="11,4"/>
+              <TextBlock Name="AccountTitle" FontSize="20" Foreground="White" VerticalAlignment="Center" FontWeight="SemiBold"/>
+            </DockPanel>
+            <UniformGrid Rows="1" Margin="0,11,0,6">
+              <Button Name="BrowserTab" Content="Virtual browser" Click="AccountClick" Margin="0,0,3,0"/>
+              <Button Name="GoogleTab" Content="Watch access" Click="AccountClick" Margin="3,0,0,0"/>
+            </UniformGrid>
+          </StackPanel>
+          <ScrollViewer Name="SheetScroll" VerticalScrollBarVisibility="Auto">
+            <Grid Margin="1,0,4,0">
+              <StackPanel Name="BrowserPage">
+                <TextBlock Name="BrowserHint" Style="{StaticResource DarkLabel}"/>
+                <UniformGrid Rows="1" Margin="0,8,0,4">
+                  <Button Name="Website" Click="BrowserClick" Style="{StaticResource DarkLink}" Margin="0,0,4,0"/>
+                  <Button Name="ClearBrowser" Content="Clear browser logins" Click="ClearBrowserClick" Style="{StaticResource DarkLink}" Margin="4,0,0,0"/>
+                </UniformGrid>
+                <TextBlock Text="Saved cookies stay inside Dot on D:. Use the Online tab anytime for API keys." Style="{StaticResource DarkLabel}"/>
+              </StackPanel>
+              <StackPanel Name="GooglePage" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource DarkLabel}" Text="Verify Gmail once for this session to unlock Watch window across ChatGPT, Gemini, and Claude."/>
+                <StackPanel Name="SignedOut">
+                  <TextBlock Style="{StaticResource DarkLabel}" Text="Gmail address (optional)"/>
+                  <TextBox Name="Email" Background="#2A2935" Foreground="White" BorderBrush="#68667B" MaxLength="100" IsUndoEnabled="False" AutomationProperties.Name="Optional Gmail address"/>
+                  <Button Name="GoogleLogin" Click="SignIn" Margin="0,10,0,2" Background="White">
+                    <StackPanel Orientation="Horizontal">
+                      <Image Source="/Dot;component/Google/GoogleIcon.png" Width="18" Height="18" Margin="0,0,8,0"/>
+                      <TextBlock Text="Continue with Google"/>
                     </StackPanel>
+                  </Button>
+                  <StackPanel Name="Setup">
+                    <TextBlock Style="{StaticResource DarkLabel}" Text="First, import a Google Desktop OAuth client."/>
+                    <UniformGrid Rows="1">
+                      <Button Name="Guide" Click="BrowserClick" Content="Setup guide" Style="{StaticResource DarkLink}" Margin="0,0,4,0"/>
+                      <Button Click="Import" Content="Import JSON" Style="{StaticResource DarkLink}" Margin="4,0,0,0"/>
+                    </UniformGrid>
                   </StackPanel>
-                  <StackPanel Name="SignedIn" Visibility="Collapsed">
-                    <TextBlock Name="Identity" Foreground="#7CF0BA" FontWeight="SemiBold" Margin="0,12"/>
-                    <Button Content="Sign out" Click="SignOutClick" Style="{StaticResource DarkLink}"/>
-                  </StackPanel>
-                  <TextBlock Text="Watch stays on this device until you choose Attach screen." Style="{StaticResource DarkLabel}"/>
                 </StackPanel>
-              </Grid>
-            </ScrollViewer>
-          </DockPanel>
-        </Border>
+                <StackPanel Name="SignedIn" Visibility="Collapsed">
+                  <TextBlock Name="Identity" Foreground="#7CF0BA" FontWeight="SemiBold" Margin="0,12"/>
+                  <Button Content="Sign out" Click="SignOutClick" Style="{StaticResource DarkLink}"/>
+                </StackPanel>
+                <TextBlock Text="Watch stays on this device until you choose Attach screen." Style="{StaticResource DarkLabel}"/>
+              </StackPanel>
+            </Grid>
+          </ScrollViewer>
+        </DockPanel>
       </Border>
     </Grid>
   </DockPanel>
