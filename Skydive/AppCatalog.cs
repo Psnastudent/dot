@@ -97,10 +97,10 @@ internal static class AppCatalog
     {
         string clean = (name ?? "").Trim().TrimEnd('.', '!', '?', ',', ';', ':').Trim();
         clean = System.Text.RegularExpressions.Regex.Replace(clean,
-            @"^(?:(?:up|the|my|your|our|a|an|some)\s+|(?:this|that)\s+(?!pc\b))+", "",
+            @"^(?:(?:up|the|my|your|our|a|an|some|oru|indha|andha)\s+|(?:this|that)\s+(?!pc\b))+", "",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         clean = System.Text.RegularExpressions.Regex.Replace(clean,
-            @"\s+(?:app|application|program|software|window)$", "",
+            @"\s+(?:app|application|program|software|window|ah|la|ku)$", "",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant).Trim();
         return clean.ToLowerInvariant() switch
         {
@@ -134,7 +134,8 @@ internal static class AppCatalog
         return Unique(e => e.Name.Equals(aliased, StringComparison.OrdinalIgnoreCase))
             ?? Unique(e => e.Name.Contains(aliased, StringComparison.OrdinalIgnoreCase))
             ?? Unique(e => e.Name.Length >= 4 && aliased.StartsWith(e.Name + " ", StringComparison.OrdinalIgnoreCase))
-            ?? Unique(e => UiInspector.CollapseDoubles(e.Name.ToLowerInvariant()) == folded);
+            ?? Unique(e => UiInspector.CollapseDoubles(e.Name.ToLowerInvariant()) == folded)
+            ?? Unique(e => aliased.Length >= 4 && SkydivePhonetics.ScoreNameMatch(e.Name, aliased) >= 85);
     }
 
     internal static string? ResolveWebUrl(string input)

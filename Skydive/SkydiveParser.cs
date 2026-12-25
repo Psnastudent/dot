@@ -15,18 +15,23 @@ internal static class SkydiveParser
         if (words.Count == 0) return true;
         if (words.Count > 3) return false;
         return !Regex.IsMatch(words[0].Value,
-            @"^(?:what(?:'s)?|when|where|who(?:'s)?|why|which|how|can|could|does|do|did|is|are|will|explain|define|describe|compare|summarize|translate|calculate|hello|hi|hey|thanks)$", Opt);
+            @"^(?:what(?:'s)?|when|where|who(?:'s)?|why|which|how|can|could|does|do|did|is|are|will|explain|define|describe|compare|summarize|translate|calculate|hello|hi|hey|thanks|enna|epdi|eppadi|ethu|edhu|yaar|enga|eppo)$", Opt);
     }
 
     internal static SkydiveAction? Parse(string rawUtterance, bool inDictationMode, bool hasPendingConfirmation)
     {
         if (string.IsNullOrWhiteSpace(rawUtterance)) return null;
         string raw = Regex.Replace(rawUtterance.Trim(), @"\s+", " ");
-        string clean = StripPrefix(raw);
+        string clean = inDictationMode
+            ? StripPrefix(raw)
+            : SkydiveTanglish.StripConversationalFillers(SkydivePhonetics.NormalizeTranscript(StripPrefix(raw)));
         string lower = clean.TrimEnd('.', '!', '?').Trim().ToLowerInvariant();
 
         if (lower is "stop" or "stop speaking" or "stop talking" or "be quiet" or "shut up" or "stop listening")
             return new SkydiveAction(SkydiveIntent.Stop);
+
+        if (SkydiveTanglish.TryParse(clean, inDictationMode, hasPendingConfirmation, out var tanglishAction))
+            return tanglishAction;
 
         if (hasPendingConfirmation)
         {

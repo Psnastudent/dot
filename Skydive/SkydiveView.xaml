@@ -61,6 +61,7 @@
 
           <Border Background="White" CornerRadius="10" Padding="9,7" Margin="0,9,0,0">
             <StackPanel>
+              <ComboBox x:Name="WhisperModelPicker" SelectionChanged="WhisperModelChanged" Margin="0,0,0,6" DisplayMemberPath="DisplayName" SelectedValuePath="FileName" AutomationProperties.Name="Whisper voice model"/>
               <DockPanel>
                 <Button x:Name="DownloadWhisperButton" DockPanel.Dock="Right" Content="Download (59 MB)" Click="DownloadWhisperClicked" Padding="9,5" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}"/>
                 <TextBlock x:Name="WhisperStatusText" Style="{StaticResource Muted}" VerticalAlignment="Center" Text="Whisper Base (EN) voice model"/>

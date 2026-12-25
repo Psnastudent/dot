@@ -49,6 +49,15 @@ internal static class WhatsAppBridge
             if (UiInspector.FuzzyTokenScore(key, clean) >= 80)
                 matches.Add(Contact(key, value));
         }
+        if (matches.Count == 0 && clean.Length >= 3)
+        {
+            foreach (var (key, value) in contacts)
+            {
+                if (value.Contains('@') || string.IsNullOrWhiteSpace(value)) continue;
+                if (SkydivePhonetics.ScoreNameMatch(key, clean) >= 75)
+                    matches.Add(Contact(key, value));
+            }
+        }
         if (matches.Count == 0) return [new(clean, "")];
         return matches.OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(m => m.PhoneDigits, StringComparer.Ordinal)

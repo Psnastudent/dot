@@ -134,7 +134,7 @@ If the recognition score is low, check the app name and choose **Run now**. Type
 
 Open **Skydive** and click **Test voice**. Wait for the listening indicator, then say “Open Chrome.” This checks one phrase locally, shows the transcript and interpretation, and stops. It never launches an app, sends a message, or reads your screen. **Talk** and **Ctrl + Alt + V** run real commands. Use **Stop** or **Esc** to cancel.
 
-Skydive looks for the compact English Whisper model `ggml-base.en-q5_1.bin` in `out\models` or `D:\wt\Dot\models`. Windows Speech is the fallback. For questions about the active app, use [Watch window](#ask-skydive-about-a-window-locally).
+Skydive defaults to the fast `ggml-base.en-q5_1.bin` Whisper model (`59 MB`) in `out\models` or `D:\wt\Dot\models` and lets you switch to **Tamil + English Multilingual (`ggml-base-q5_1.bin`, `57 MB`)** or **High Accuracy English (`ggml-small.en-q5_1.bin`, `190 MB`)** right in the Skydive card. Speech audio is high-pass filtered, room-noise gated, and gain-normalized before decoding, and both English and Tamil slang / Tanglish commands (`chrome open pannu`, `pattu podu`, `adutha pattu`, `niruthu`, `sound kora`, `Vidya ku whatsapp anuppu ...`, `santhosh profile open pannu`) plus phonetic profile/contact matching are supported offline. Windows Speech is the fallback. For questions about the active app, use [Watch window](#ask-skydive-about-a-window-locally).
 
 ### Test each feature
 

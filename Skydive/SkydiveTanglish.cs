@@ -1,0 +1,247 @@
+using System;
+using System.Text.RegularExpressions;
+
+namespace Dot.Skydive;
+
+/// <summary>Deterministic parser for Tamil slang / Tanglish voice commands into SkydiveActions.</summary>
+internal static class SkydiveTanglish
+{
+    private const RegexOptions Opt = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+    internal static string StripConversationalFillers(string clean)
+    {
+        string text = Regex.Replace(clean.Trim(),
+            @"^(?:(?:dei|da|di|machan|machi|macha|thala|nanba|bro|anna|akka|konjam|inga\s+paaru|seri|sari)[, ]+)+",
+            "", Opt).Trim();
+        text = Regex.Replace(text,
+            @"(?<=\b(?:pannu|podu|niruthu|moodu|thirappu|thira|paaru|kaattu|sollu|kora|po|maaru|amukku|thed[ua]|vendam|vena|illa|ama|aama|sari|seri|pothum|stop|cancel|play|pause|open|close|ok))[, ]+(?:da|di|pa|ma|nga|machan|machi|macha|bro|thala)+$",
+            "", Opt).Trim();
+        return text;
+    }
+
+    internal static bool TryParse(string cleanInput, bool inDictationMode, bool hasPendingConfirmation, out SkydiveAction? action)
+    {
+        action = null;
+        if (string.IsNullOrWhiteSpace(cleanInput)) return false;
+
+        string clean = StripConversationalFillers(cleanInput).TrimEnd('.', '!', '?').Trim();
+        string lower = clean.ToLowerInvariant();
+        if (lower.Length == 0) return false;
+
+        if (Regex.IsMatch(lower, @"^(?:typing\s+niruthu|dictation\s+(?:stop|niruthu|moodu)|ezhuthurathu\s+niruthu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.StopDictation);
+            return true;
+        }
+        if (inDictationMode) return false;
+
+        if (hasPendingConfirmation)
+        {
+            if (Regex.IsMatch(lower, @"^(?:(?:ama|aama|aamam|seri|sari|ok)[, ]+)?(?:ama|aama|aamam|seri|sari|anuppu|send\s+pannu|podu)$", Opt))
+            {
+                action = new SkydiveAction(SkydiveIntent.Confirm);
+                return true;
+            }
+            if (Regex.IsMatch(lower, @"^(?:vendam|vena|venam|illa|ila|cancel\s+pannu|niruthu|pothum|podhum)$", Opt))
+            {
+                action = new SkydiveAction(SkydiveIntent.Cancel);
+                return true;
+            }
+        }
+
+        if (lower is "niruthu" or "pothum" or "podhum" or "stop pannu" or "amaidhi" or "summa iru")
+        {
+            action = new SkydiveAction(SkydiveIntent.Stop);
+            return true;
+        }
+
+        // Dictate / Type
+        var typeMatch = Regex.Match(clean, @"^(?:type\s+pannu|ezhuthu)\s+(?<text>.+)$", Opt);
+        if (typeMatch.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.TypeText, Text: typeMatch.Groups["text"].Value.Trim());
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:dictation|voice\s+typing)\s+(?:on\s+pannu|podu|start\s+pannu)|^dictate\s+pannu$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.StartDictation);
+            return true;
+        }
+
+        // Volume & Media controls
+        if (Regex.IsMatch(lower, @"^(?:(?:volume|sound|satham)\s+(?:ethu|athigam\s+pannu|koodu|up\s+pannu)|athigam\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "volume_up");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:(?:volume|sound|satham)\s+(?:kora|kammi\s+pannu|down\s+pannu)|konjam\s+kora)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "volume_down");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:mute\s+pannu|sound\s+mute\s+pannu|sound\s+off\s+pannu|satham\s+niruthu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "volume_mute");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:adutha\s+(?:pattu|song)|next\s+(?:pattu|song)(?:\s+podu)?|(?:pattu|song)\s+mathu|skip\s+pattu|innoru\s+(?:pattu|song))$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_next");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:munnadi|pinnadi|previous|prev|back)\s+(?:pattu|song)(?:\s+podu)?$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_prev");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:(?:pattu|song|music)\s+(?:niruthu|stop\s+pannu|pause\s+pannu)|pause\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_pause");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:(?:pattu|song|music)\s+(?:podu|play\s+pannu)|play\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play");
+            return true;
+        }
+
+        // Play specific song/artist on Spotify in Tanglish
+        var spotifyLa = Regex.Match(clean, @"^(?:spotify\s+la\s+(?<song>.+?)\s+(?:podu|play\s+pannu)|(?<song>.+?)\s+(?:pattu\s+)?(?:podu|play\s+pannu)\s+spotify\s+la)$", Opt);
+        if (spotifyLa.Success)
+        {
+            string song = CleanSongTail(spotifyLa.Groups["song"].Value);
+            if (song.Length > 0) { action = new SkydiveAction(SkydiveIntent.PlaySpotify, Text: song); return true; }
+        }
+        var pattuSong = Regex.Match(clean, @"^(?<song>.+?)\s+(?:pattu|songs?)\s+(?:podu|play\s+pannu)$|^play\s+pannu\s+(?<song>.+?)$", Opt);
+        if (pattuSong.Success)
+        {
+            string song = CleanSongTail(pattuSong.Groups["song"].Value);
+            if (song.Length > 0) { action = new SkydiveAction(SkydiveIntent.PlaySpotify, Text: song); return true; }
+        }
+
+        // WhatsApp in Tanglish ("Vidya ku whatsapp anuppu ...", "whatsapp la Vidya ku ... nu anuppu", "Vidya ku chat open pannu")
+        var waBodyNu = Regex.Match(clean, @"^whatsapp\s+la\s+(?<to>.+?)\s+ku\s+(?<body>.+?)(?:\s+nu)?\s+(?:anuppu|message\s+pannu|msg\s+pannu|podu)$", Opt);
+        if (waBodyNu.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.WhatsAppSend,
+                Recipient: waBodyNu.Groups["to"].Value.Trim(),
+                Body: waBodyNu.Groups["body"].Value.Trim(),
+                RequiresConfirmation: true);
+            return true;
+        }
+        var waSend = Regex.Match(clean, @"^(?<to>.+?)\s+ku\s+(?:whatsapp|message|msg)\s+(?:anuppu|pannu|podu)\s+(?<body>.+)$", Opt);
+        if (waSend.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.WhatsAppSend,
+                Recipient: waSend.Groups["to"].Value.Trim(),
+                Body: waSend.Groups["body"].Value.Trim(),
+                RequiresConfirmation: true);
+            return true;
+        }
+        var waOpen = Regex.Match(clean, @"^(?<to>.+?)\s+(?:ku\s+(?:whatsapp|chat)\s+(?:open\s+pannu|thirappu|po)|kitta\s+(?:chat\s+pannu|pesu))$", Opt);
+        if (waOpen.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.WhatsAppOpen, Recipient: waOpen.Groups["to"].Value.Trim());
+            return true;
+        }
+
+        // Chrome profile SOV ("santhosh profile open pannu" / "santhosh profile ku po")
+        var profileSov = Regex.Match(clean, @"^(?<profile>.+?)\s+profile\s+(?:open\s+pannu|thirappu|podu|select\s+pannu|ku\s+po)$", Opt);
+        if (profileSov.Success && !string.IsNullOrWhiteSpace(profileSov.Groups["profile"].Value))
+        {
+            action = new SkydiveAction(SkydiveIntent.SignInHelper, Target: "Chrome", Text: profileSov.Groups["profile"].Value.Trim());
+            return true;
+        }
+
+        // Email & Calendar
+        if (Regex.IsMatch(lower, @"^(?:e?mail|inbox)\s+(?:paaru|check\s+pannu|kaattu)|^unread\s+mail\s+sollu$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.EmailRead);
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:calendar|schedule|meetings?)\s+(?:paaru|kaattu|sollu)|^innaiku\s+(?:enna\s+)?meetings?$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.CalendarRead);
+            return true;
+        }
+        var emailSend = Regex.Match(clean, @"^(?<to>\S+@\S+|\S+)\s+ku\s+e?mail\s+anuppu\s+(?<body>.+)$", Opt);
+        if (emailSend.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.EmailSend,
+                Recipient: emailSend.Groups["to"].Value.Trim().TrimEnd(',', '.'),
+                Subject: "Quick note",
+                Body: emailSend.Groups["body"].Value.Trim(),
+                RequiresConfirmation: true);
+            return true;
+        }
+
+        // Screen explanation & AI bridge
+        if (Regex.IsMatch(lower, @"^(?:screen\s+(?:ah\s+)?paaru|screen\s+la\s+enna\s+irukku|enna\s+(?:error|problem)\s+ithu|ithu\s+enna|idhu\s+enna|padichu\s+sollu|explain\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.ExplainScreen, Text: clean);
+            return true;
+        }
+        var askAi = Regex.Match(clean, @"^(?<prov>claude|chatgpt|antigravity|gemini)\s+(?:kitta\s+kelu|ku\s+kelu)\s+(?<text>.+)$", Opt);
+        if (askAi.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.AskAiProvider,
+                Provider: SkydiveParser.NormalizeProvider(askAi.Groups["prov"].Value),
+                Text: askAi.Groups["text"].Value.Trim());
+            return true;
+        }
+
+        // Click & Scroll & Web Search
+        var clickMatch = Regex.Match(clean, @"^(?<target>.+?)(?:\s+button)?(?:\s+ah)?\s+(?:click\s+pannu|press\s+pannu|amukku|select\s+pannu)$", Opt);
+        if (clickMatch.Success)
+        {
+            string target = clickMatch.Groups["target"].Value.Trim();
+            if (target.Length > 0) { action = new SkydiveAction(SkydiveIntent.ClickTarget, Target: target, Text: "left"); return true; }
+        }
+        if (Regex.IsMatch(lower, @"^(?:keezha\s+(?:scroll\s+pannu|po)|scroll\s+down\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.Scroll, Amount: -360);
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:mela\s+(?:scroll\s+pannu|po)|scroll\s+up\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.Scroll, Amount: 360);
+            return true;
+        }
+        var searchMatch = Regex.Match(clean, @"^(?:google\s+la\s+)?(?<q>.+?)\s+(?:search\s+pannu|thed[ua])$|^google\s+la\s+search\s+pannu\s+(?<q>.+)$", Opt);
+        if (searchMatch.Success)
+        {
+            string q = searchMatch.Groups["q"].Value.Trim();
+            if (q.Length > 0) { action = new SkydiveAction(SkydiveIntent.WebSearch, Text: q); return true; }
+        }
+
+        // Close & Switch & Open app SOV/VSO
+        var closeSov = Regex.Match(clean, @"^(?<app>.+?)(?:\s+ah)?\s+(?:close\s+pannu|moodu|off\s+pannu|cut\s+pannu)$|^(?:close\s+pannu|moodu)\s+(?<app>.+)$", Opt);
+        if (closeSov.Success)
+        {
+            string app = AppCatalog.NormalizeAppAlias(closeSov.Groups["app"].Value);
+            if (app.Length > 0) { action = new SkydiveAction(SkydiveIntent.CloseApp, Target: app); return true; }
+        }
+        var switchSov = Regex.Match(clean, @"^(?<app>.+?)\s+(?:ku\s+po|ku\s+maaru|kaattu)$", Opt);
+        if (switchSov.Success)
+        {
+            string app = AppCatalog.NormalizeAppAlias(switchSov.Groups["app"].Value);
+            if (app.Length > 0) { action = new SkydiveAction(SkydiveIntent.SwitchWindow, Target: app); return true; }
+        }
+        var openSov = Regex.Match(clean, @"^(?<app>.+?)(?:\s+ah)?\s+(?:open\s+pannu|thirappu|thira|start\s+pannu)$|^(?:open\s+pannu|thirappu|thira)\s+(?<app>.+)$", Opt);
+        if (openSov.Success)
+        {
+            string app = AppCatalog.NormalizeAppAlias(openSov.Groups["app"].Value);
+            if (app.Equals("whatsapp", StringComparison.OrdinalIgnoreCase))
+            {
+                action = new SkydiveAction(SkydiveIntent.WhatsAppOpen);
+                return true;
+            }
+            if (app.Length > 0) { action = new SkydiveAction(SkydiveIntent.OpenApp, Target: app); return true; }
+        }
+
+        return false;
+    }
+
+    private static string CleanSongTail(string raw) =>
+        Regex.Replace(raw.Trim(), @"\s+(?:pattu|songs?)$", "", Opt).Trim();
+}

@@ -30,7 +30,7 @@ internal sealed class SkydivePlanner
             return new SkydiveAction(SkydiveIntent.ChatAnswer, Text: "Select an Ollama model in Settings first, or try a direct command like open Chrome or ask Claude.");
 
         string system =
-            "You are Skydive inside Dot on Windows. Convert the user's speech into ONE JSON object only.\n" +
+            "You are Skydive inside Dot on Windows. Convert the user's speech (English or Tamil slang / Tanglish like pannu=do, podu=play, niruthu=stop, moodu=close, thirappu=open, anuppu=send, paaru=look, kora=lower) into ONE JSON object only.\n" +
             "Allowed intents: type_text, click_target, scroll, open_app, close_app, web_search, whatsapp_open, whatsapp_send, email_send, email_read, calendar_read, google_login, ask_ai, explain_screen, chat.\n" +
             "Use click_target ONLY if the user clearly asks to click/press a named control. Otherwise use chat or another matching intent.\n" +
             "Use exact user words for recipient/body/text; never invent recipients or extra body sentences.\n" +

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -13,11 +14,20 @@ using Whisper.net;
 
 namespace Dot.Skydive;
 
+internal sealed record WhisperModelOption(string FileName, string DisplayName, string DownloadText, string SizeText);
+
 /// <summary>Local Whisper.net speech recognizer + NAudio VAD capture tuned for Core i3 CPUs.</summary>
 internal sealed class WhisperSpeechEngine : IDisposable
 {
     internal const string DefaultPrompt =
-        "Dot, Skydive, Open Chrome, Close Chrome, Open profile, Go to WhatsApp, Message, Send, Click, Play, Spotify, Gmail, Claude, ChatGPT, Antigravity.";
+        "Dot, Chrome, Spotify, WhatsApp, pattu podu, adutha pattu, niruthu, open pannu, close pannu, moodu, thirappu, anuppu, volume kora, athigam pannu.";
+
+    internal static readonly WhisperModelOption[] SupportedModels =
+    [
+        new("ggml-base.en-q5_1.bin", "Fast English + Tanglish (59 MB)", "Download (59 MB)", "~59 MB"),
+        new("ggml-base-q5_1.bin", "Tamil + English Multilingual (57 MB)", "Download (57 MB)", "~57 MB"),
+        new("ggml-small.en-q5_1.bin", "High Accuracy English (190 MB)", "Download (190 MB)", "~190 MB")
+    ];
 
     internal static string BuildContextPrompt(IReadOnlyDictionary<string, string>? contacts, IEnumerable<string>? visibleLabels)
     {
@@ -58,6 +68,7 @@ internal sealed class WhisperSpeechEngine : IDisposable
     internal const long MinimumValidModelBytes = 25_000_000;
 
     private readonly string explicitPath;
+    private readonly Func<string>? selectedModelName;
     private readonly SemaphoreSlim modelGate = new(1, 1);
     private WhisperFactory? factory;
     private string? loadedPath;
@@ -68,11 +79,36 @@ internal sealed class WhisperSpeechEngine : IDisposable
         explicitPath = modelPath ?? "";
     }
 
+    internal WhisperSpeechEngine(Func<string> selectedModel)
+    {
+        explicitPath = "";
+        selectedModelName = selectedModel;
+    }
+
     internal string ModelPath => !string.IsNullOrEmpty(explicitPath)
         ? explicitPath
-        : ResolveModelPath(SkydiveSettings.DefaultWhisperModel);
+        : ResolveModelPath(selectedModelName?.Invoke() ?? SkydiveSettings.DefaultWhisperModel);
 
     internal bool IsModelReady => IsValidModelFile(ModelPath);
+
+    internal static bool IsEnglishOnlyModel(string? modelNameOrPath)
+    {
+        string file = Path.GetFileName((modelNameOrPath ?? "").Trim());
+        return file.Length == 0 || file.Contains(".en", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static WhisperModelOption FindOption(string? modelName)
+    {
+        string file = Path.GetFileName((modelName ?? "").Trim());
+        return SupportedModels.FirstOrDefault(m => m.FileName.Equals(file, StringComparison.OrdinalIgnoreCase))
+            ?? SupportedModels[0];
+    }
+
+    internal static string ResolveModelDownloadUrl(string? modelNameOrPath)
+    {
+        var option = FindOption(modelNameOrPath);
+        return "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + option.FileName;
+    }
 
     internal static bool IsValidModelFile(string path)
     {
@@ -113,6 +149,7 @@ internal sealed class WhisperSpeechEngine : IDisposable
             return;
         }
 
+        string url = ResolveModelDownloadUrl(dest);
         string dir = Path.GetDirectoryName(Path.GetFullPath(dest))!;
         Directory.CreateDirectory(dir);
         string tmp = dest + ".downloading";
@@ -126,7 +163,7 @@ internal sealed class WhisperSpeechEngine : IDisposable
                 UseCookies = false
             }) { Timeout = TimeSpan.FromMinutes(10) };
 
-            using var response = await http.GetAsync(BaseEnQ5Url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             long? total = response.Content.Headers.ContentLength;
 
@@ -226,8 +263,11 @@ internal sealed class WhisperSpeechEngine : IDisposable
 
         string path = ModelPath;
         if (!IsValidModelFile(path))
+        {
+            var option = FindOption(path);
             throw new InvalidOperationException(
-                "Skydive Whisper model is not downloaded yet. Click Download Voice Model in Skydive (59 MB).");
+                $"Skydive Whisper model is not downloaded yet. Click Download Voice Model in Skydive ({option.SizeText}).");
+        }
 
         await modelGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -240,14 +280,16 @@ internal sealed class WhisperSpeechEngine : IDisposable
             }
 
             int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 4);
+            string language = IsEnglishOnlyModel(path) ? "en" : "auto";
             var builder = factory.CreateBuilder()
-                .WithLanguage("en")
+                .WithLanguage(language)
                 .WithThreads(threads)
                 .WithNoContext()
                 .WithSingleSegment()
+                .WithBeamSearchSamplingStrategy(b => b.WithBeamSize(2))
                 .WithTemperature(0.0f)
                 .WithProbabilities()
-                .WithNoSpeechThreshold(0.45f)
+                .WithNoSpeechThreshold(0.50f)
                 .WithLogProbThreshold(-0.90f)
                 .WithPrompt(string.IsNullOrWhiteSpace(promptHint) ? DefaultPrompt : promptHint);
 

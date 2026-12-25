@@ -35,7 +35,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
     private readonly Action pauseWakeWord;
     private readonly Action refreshWakeWord;
     private readonly Action stepAsidePanel;
-    private readonly WhisperSpeechEngine whisper = new();
+    private readonly WhisperSpeechEngine whisper;
     private readonly SkydiveSpeaker speaker = new();
     private readonly SkydivePlanner planner;
     private readonly TextProvider apiClient = new();
@@ -68,6 +68,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
         this.pauseWakeWord = pauseWakeWord ?? (() => { });
         this.refreshWakeWord = refreshWakeWord ?? (() => { });
         this.stepAsidePanel = stepAsidePanel ?? (() => { });
+        whisper = new WhisperSpeechEngine(() => prefs.Skydive.WhisperModelName);
         planner = new SkydivePlanner(ai, () => prefs.Model);
     }
 
@@ -82,6 +83,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
     internal bool InDictationMode => dictationMode;
     internal SkydiveAction? PendingAction => Volatile.Read(ref pendingAction);
     internal bool IsWhisperReady => whisper.IsModelReady;
+    internal void RefreshWhisperSelection() { if (!IsBusy) whisper.UnloadModel(); }
     internal void SilenceReplies() => speaker.Stop();
 
     // A phrase still being heard at pause/stop must not fall through to the normal
@@ -1024,6 +1026,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
     internal static ScreenTarget? FindChromeProfileTarget(ScreenSnapshot snap, string? requestedProfile)
     {
         string q = (requestedProfile ?? "").Trim();
+        if (q.StartsWith("with ", StringComparison.OrdinalIgnoreCase)) q = q[5..].Trim();
         if (q.Length == 0) return null;
         var profiles = GetChromeProfileTargets(snap);
         if (profiles.Count == 0) return null;
@@ -1037,7 +1040,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
             int score = name.Equals(q, StringComparison.OrdinalIgnoreCase) ? 100
                 : q.Length < 3 ? 0
                 : name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 85
-                : UiInspector.FuzzyTokenScore(name, q);
+                : Math.Max(UiInspector.FuzzyTokenScore(name, q), SkydivePhonetics.ScoreNameMatch(name, q));
             if (score > bestScore)
             {
                 bestScore = score;
@@ -1046,7 +1049,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
             }
             else if (score == bestScore && best?.Bounds != p.Bounds) tied = true;
         }
-        return !tied && bestScore >= 80 ? best : null;
+        return !tied && bestScore >= 78 ? best : null;
     }
 
     private void SetState(SkydiveState next, string statusText)

@@ -10,7 +10,7 @@ internal enum VadState
     Completed
 }
 
-/// <summary>Voice-band filtered adaptive VAD with room noise calibration and noise gating for 16 kHz PCM16 audio.</summary>
+/// <summary>Voice-band filtered adaptive VAD with room noise gating and clarity normalization for 16 kHz PCM16 audio.</summary>
 internal sealed class VadSegmenter
 {
     private readonly int sampleRate;
@@ -26,6 +26,7 @@ internal sealed class VadSegmenter
 
     private readonly Queue<(short[] Samples, bool Active)> preRoll = new();
     private readonly List<short> captured = [];
+    private readonly List<bool> activeSampleMask = [];
 
     private Biquad hpFilter;
     private Biquad bpFilter;
@@ -55,13 +56,13 @@ internal sealed class VadSegmenter
         int mode = Math.Clamp(focusMode, 0, 2);
         (minVoiceRms, snrMultiplier, requiredOnsetFrames, minActiveVoiceFrames, minVoiceBandRatio) = mode switch
         {
-            0 => (0.016, 2.8, 2, 4, 0.28), // Quiet room / soft voice
-            2 => (0.042, 4.2, 4, 6, 0.42), // Strict / noisy room or fan
-            _ => (0.026, 3.5, 3, 5, 0.35)  // Focused default: rejects room hum and distant noise
+            0 => (0.015, 2.7, 2, 4, 0.27), // Quiet room / soft voice
+            2 => (0.042, 4.0, 4, 6, 0.44), // Strict / noisy room or fan
+            _ => (0.024, 3.3, 3, 5, 0.34)  // Focused default: rejects room hum and distant noise
         };
 
-        hpFilter = Biquad.HighPass(sampleRate, cutoffHz: 85.0, q: 0.7071);
-        bpFilter = Biquad.BandPass(sampleRate, centerHz: 1100.0, q: 0.65);
+        hpFilter = Biquad.HighPass(sampleRate, cutoffHz: 105.0, q: 0.7071);
+        bpFilter = Biquad.BandPass(sampleRate, centerHz: 1150.0, q: 0.65);
     }
 
     internal static int ComputeLevelPercent(ReadOnlySpan<short> samples)
@@ -73,7 +74,7 @@ internal sealed class VadSegmenter
     internal int ComputeFocusedLevelPercent(ReadOnlySpan<short> samples)
     {
         if (samples.Length == 0) return 0;
-        var tempBp = Biquad.BandPass(sampleRate, 1100.0, 0.65);
+        var tempBp = Biquad.BandPass(sampleRate, 1150.0, 0.65);
         double sum = 0;
         for (int i = 0; i < samples.Length; i++)
         {
@@ -90,7 +91,6 @@ internal sealed class VadSegmenter
         if (samples.Length == 0) return speaking ? VadState.Speaking : VadState.Silent;
 
         var hpSamples = new short[samples.Length];
-        double hpSum = 0;
         double voiceSum = 0;
         double rawSum = 0;
 
@@ -100,7 +100,6 @@ internal sealed class VadSegmenter
             rawSum += raw * raw;
 
             double hp = hpFilter.Process(raw);
-            hpSum += hp * hp;
             hpSamples[i] = (short)Math.Clamp(hp * 32767.0, short.MinValue, short.MaxValue);
 
             double bp = bpFilter.Process(raw);
@@ -116,16 +115,16 @@ internal sealed class VadSegmenter
         {
             calibrationCount++;
             calibrationSum += voiceRms;
-            noiseFloor = Math.Clamp(calibrationSum / calibrationCount, 0.004, 0.045);
+            noiseFloor = Math.Clamp(calibrationSum / calibrationCount, 0.004, 0.055);
             PushPreRoll(hpSamples, active: false);
             return VadState.Silent;
         }
 
         double onsetThreshold = Math.Max(minVoiceRms, noiseFloor * snrMultiplier);
-        double holdThreshold = Math.Max(minVoiceRms * 0.70, noiseFloor * (snrMultiplier * 0.72));
+        double holdThreshold = Math.Max(minVoiceRms * 0.68, noiseFloor * (snrMultiplier * 0.70));
 
         bool isVoiceOnset = voiceRms >= onsetThreshold && bandRatio >= minVoiceBandRatio;
-        bool isVoiceHold = voiceRms >= holdThreshold && bandRatio >= minVoiceBandRatio * 0.80;
+        bool isVoiceHold = voiceRms >= holdThreshold && bandRatio >= minVoiceBandRatio * 0.78;
 
         if (!speaking)
         {
@@ -140,7 +139,7 @@ internal sealed class VadSegmenter
                     activeVoiceFrames = consecutiveSpeech;
                     peakVoiceRms = voiceRms;
                     foreach (var chunk in preRoll)
-                        AppendFrame(chunk.Samples, keepFullVolume: true);
+                        AppendFrame(chunk.Samples, keepFullVolume: true, isSpeech: chunk.Active);
                     preRoll.Clear();
                     return VadState.Speaking;
                 }
@@ -148,7 +147,7 @@ internal sealed class VadSegmenter
             }
 
             consecutiveSpeech = 0;
-            noiseFloor = Math.Clamp(noiseFloor * 0.90 + voiceRms * 0.10, 0.004, 0.045);
+            noiseFloor = Math.Clamp(noiseFloor * 0.94 + voiceRms * 0.06, 0.004, 0.060);
             PushPreRoll(hpSamples, active: false);
             return VadState.Silent;
         }
@@ -158,13 +157,13 @@ internal sealed class VadSegmenter
             activeVoiceFrames++;
             if (voiceRms > peakVoiceRms) peakVoiceRms = voiceRms;
             silenceSamples = 0;
-            AppendFrame(hpSamples, keepFullVolume: true);
+            AppendFrame(hpSamples, keepFullVolume: true, isSpeech: true);
         }
         else
         {
             silenceSamples += samples.Length;
-            // Attenuate low-SNR ambient gaps between words before Whisper decoding.
-            AppendFrame(hpSamples, keepFullVolume: silenceSamples <= sampleRate / 6);
+            // Keep brief trailing word endings while strongly suppressing ambient noise gaps.
+            AppendFrame(hpSamples, keepFullVolume: silenceSamples <= sampleRate / 6, isSpeech: false);
         }
 
         if (captured.Count >= maxUtteranceSamples || silenceSamples >= endSilenceSamples)
@@ -184,9 +183,35 @@ internal sealed class VadSegmenter
     internal float[] TakeFloat32()
     {
         if (captured.Count == 0) return [];
-        var floats = new float[captured.Count];
-        for (int i = 0; i < captured.Count; i++)
-            floats[i] = captured[i] / 32768f;
+        int count = captured.Count;
+        var floats = new float[count];
+
+        double mean = 0;
+        for (int i = 0; i < count; i++) mean += captured[i];
+        mean /= count;
+
+        double activeSum = 0;
+        int activeCount = 0;
+        for (int i = 0; i < count; i++)
+        {
+            float centered = (float)((captured[i] - mean) / 32768.0);
+            floats[i] = centered;
+            if (i < activeSampleMask.Count && activeSampleMask[i])
+            {
+                activeSum += centered * centered;
+                activeCount++;
+            }
+        }
+
+        float activeRms = activeCount > 0 ? MathF.Sqrt((float)(activeSum / activeCount)) : 0f;
+        if (activeRms > 0.003f)
+        {
+            // Lift soft laptop mic speech cleanly toward ~0.18 RMS without clipping peaks.
+            float gain = Math.Clamp(0.18f / activeRms, 0.8f, 7.5f);
+            for (int i = 0; i < count; i++)
+                floats[i] = SoftLimit(floats[i] * gain);
+        }
+
         Reset();
         return floats;
     }
@@ -208,6 +233,7 @@ internal sealed class VadSegmenter
     internal void Reset()
     {
         captured.Clear();
+        activeSampleMask.Clear();
         preRoll.Clear();
         speaking = false;
         consecutiveSpeech = 0;
@@ -216,21 +242,36 @@ internal sealed class VadSegmenter
         silenceSamples = 0;
     }
 
-    private void AppendFrame(short[] hpSamples, bool keepFullVolume)
+    private void AppendFrame(short[] hpSamples, bool keepFullVolume, bool isSpeech)
     {
         if (keepFullVolume)
         {
-            captured.AddRange(hpSamples);
+            for (int i = 0; i < hpSamples.Length; i++)
+            {
+                captured.Add(hpSamples[i]);
+                activeSampleMask.Add(isSpeech);
+            }
             return;
         }
         for (int i = 0; i < hpSamples.Length; i++)
-            captured.Add((short)(hpSamples[i] * 0.12));
+        {
+            captured.Add((short)(hpSamples[i] * 0.04));
+            activeSampleMask.Add(false);
+        }
     }
 
     private void PushPreRoll(short[] hpSamples, bool active)
     {
         preRoll.Enqueue((hpSamples, active));
         while (preRoll.Count > preRollLimit) preRoll.Dequeue();
+    }
+
+    private static float SoftLimit(float value)
+    {
+        float abs = MathF.Abs(value);
+        if (abs <= 0.85f) return value;
+        float limited = 0.85f + 0.09f * MathF.Tanh((abs - 0.85f) / 0.25f);
+        return value < 0 ? -limited : limited;
     }
 
     private static double Rms(ReadOnlySpan<short> samples)

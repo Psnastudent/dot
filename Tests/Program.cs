@@ -60,6 +60,7 @@ internal static class Program
             Parser();
             Console.WriteLine("PASS language commands and proposal validation");
             SkydiveChecks.Run();
+            SkydiveVoiceUpgradeChecks.Run();
             ReviewedImageChecks.Run();
             ComposerIdentityChecks.Run();
             SkydiveWatchChecks.Run();

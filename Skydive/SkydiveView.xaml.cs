@@ -185,6 +185,8 @@ public partial class SkydiveView : UserControl, IDisposable
         AutoOnlineApiCheck.IsChecked = prefs.Skydive.AutoQueryOnlineProviders;
         WakeSkydiveCheck.IsChecked = prefs.Skydive.WakeToSkydive;
         VoiceFocusPicker.SelectedIndex = Math.Clamp(prefs.Skydive.VoiceFocus, 0, 2);
+        WhisperModelPicker.ItemsSource = WhisperSpeechEngine.SupportedModels;
+        WhisperModelPicker.SelectedValue = WhisperSpeechEngine.FindOption(prefs.Skydive.WhisperModelName).FileName;
         RateSlider.Value = prefs.Skydive.SpeechRate;
 
         var voices = SkydiveSpeaker.InstalledVoices();
@@ -329,12 +331,23 @@ public partial class SkydiveView : UserControl, IDisposable
 
     internal void RefreshModelStatus()
     {
-        if (orchestrator == null) return;
+        if (orchestrator == null || prefs == null) return;
+        var opt = WhisperSpeechEngine.FindOption(prefs.Skydive.WhisperModelName);
         bool ready = orchestrator.IsWhisperReady;
         WhisperStatusText.Text = ready
-            ? "Whisper Base (EN) local model ready"
-            : "Whisper model not downloaded (uses Windows Speech fallback)";
+            ? $"{opt.DisplayName} ready"
+            : $"{opt.DisplayName} not downloaded (uses Windows Speech fallback)";
+        DownloadWhisperButton.Content = opt.DownloadText;
         DownloadWhisperButton.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void WhisperModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (initializing || prefs == null || orchestrator == null || WhisperModelPicker.SelectedValue is not string file) return;
+        prefs.Skydive.WhisperModelName = file;
+        savePrefs();
+        orchestrator.RefreshWhisperSelection();
+        RefreshModelStatus();
     }
 
     internal void RefreshGoogleCard()
@@ -449,10 +462,11 @@ public partial class SkydiveView : UserControl, IDisposable
         if (orchestrator == null || downloadCts != null || disposed) return;
         var cts = new CancellationTokenSource();
         downloadCts = cts;
+        var opt = WhisperSpeechEngine.FindOption(prefs?.Skydive.WhisperModelName);
         DownloadWhisperButton.IsEnabled = false;
         WhisperProgress.Visibility = Visibility.Visible;
         WhisperProgress.Value = 0;
-        WhisperStatusText.Text = "Downloading Whisper Base (EN) ~59 MB…";
+        WhisperStatusText.Text = $"Downloading {opt.DisplayName} {opt.SizeText}…";
         try
         {
             var progress = new Progress<double>(p => { if (!disposed) WhisperProgress.Value = p; });
