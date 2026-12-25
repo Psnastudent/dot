@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -24,6 +25,8 @@ public partial class SkydiveView : UserControl, IDisposable
     private Func<bool> isClassicGoogleBusy = () => false;
     private SkydiveOrchestrator? orchestrator;
     private SkydiveHud? hud;
+    private SkydiveWatch? watch;
+    private CancellationTokenSource? answering;
     private CancellationTokenSource? googleSignInCts;
     private CancellationTokenSource? downloadCts;
     private bool initializing;
@@ -32,12 +35,16 @@ public partial class SkydiveView : UserControl, IDisposable
     public SkydiveView()
     {
         InitializeComponent();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) StopScreenWatch(); };
     }
 
     internal SkydiveOrchestrator Orchestrator =>
         orchestrator ?? throw new InvalidOperationException("SkydiveView is not initialized.");
 
     internal bool IsGoogleBusy => googleSignInCts != null;
+    internal Func<bool>? CanWatchScreen { get; set; }
+    internal bool IsScreenWatching => watch?.IsWatching == true;
+    internal void StopScreenWatch() => watch?.Stop();
 
     internal void Initialize(
         Preferences preferences,
@@ -93,6 +100,11 @@ public partial class SkydiveView : UserControl, IDisposable
                     });
                 }
             });
+
+        watch = new SkydiveWatch(WatchAllowed, audit);
+        watch.Changed += RefreshWatch;
+        WindowPrivacy.Changed += CheckProtection;
+        orchestrator.StopWatching += () => OnUi(StopScreenWatch);
 
         hud = new SkydiveHud(
             onMic: () => OnUi(() => orchestrator.ToggleVoiceSession()),
@@ -188,6 +200,101 @@ public partial class SkydiveView : UserControl, IDisposable
         RefreshGoogleCard();
         RefreshContacts();
         RefreshNames();
+    }
+
+    private bool WatchAllowed() =>
+        !disposed && IsVisible && !IsGoogleBusy && !isClassicGoogleBusy() &&
+        Window.GetWindow(this) is { IsVisible: true, WindowState: not WindowState.Minimized } &&
+        WindowPrivacy.Enabled && WindowPrivacy.Available && (CanWatchScreen?.Invoke() ?? true);
+
+    private void CheckProtection()
+    {
+        if (IsScreenWatching && !WatchAllowed()) StopScreenWatch();
+    }
+
+    private async void ToggleWatchClicked(object sender, RoutedEventArgs e)
+    {
+        if (disposed || watch == null || orchestrator == null) return;
+        if (watch.IsWatching) { watch.Pause(); return; }
+        if (orchestrator.IsBusy || orchestrator.InDictationMode || orchestrator.PendingAction != null)
+        {
+            StatusLine.Text = "Finish or stop the current command before starting Watch.";
+            return;
+        }
+        WindowPrivacy.VerifyAll();
+        orchestrator.SilenceReplies();
+        if (watch.IsPaused) await watch.ResumeAsync();
+        else await watch.StartAsync();
+        if (watch.IsWatching) CommandInput.Focus();
+    }
+
+    private void StopWatchClicked(object sender, RoutedEventArgs e) => StopScreenWatch();
+
+    private void RefreshWatch()
+    {
+        if (watch == null || orchestrator == null) return;
+        if (!watch.IsWatching && orchestrator.AskWatchedWindow != null) orchestrator.EndWatchInput();
+        answering?.Cancel();
+        WatchAnswer.Clear();
+        WatchAnswer.Visibility = Visibility.Collapsed;
+        WatchToggle.Content = watch.IsWatching ? "Pause" : watch.IsPaused ? "Resume" : "Watch window";
+        WatchStop.Visibility = watch.IsWatching || watch.IsPaused ? Visibility.Visible : Visibility.Collapsed;
+        WatchStatus.Text = watch.Status.Length == 0 ? "Watch off · local only" : watch.Status;
+        CommandHint.Text = watch.IsWatching ? "Ask about the active window…" : "Try “open Chrome”";
+        var session = watch.SessionToken;
+        orchestrator.AskWatchedWindow = watch.IsWatching || watch.IsPaused
+            ? (question, ct) => Dispatcher.CheckAccess() ? AskWindowAsync(question, session, ct)
+                : Dispatcher.InvokeAsync(() => AskWindowAsync(question, session, ct)).Task.Unwrap()
+            : null;
+    }
+
+    private async Task AskWindowAsync(string question, CancellationToken session, CancellationToken ct)
+    {
+        if (disposed || watch == null || session != watch.SessionToken) return;
+        if (watch.IsPaused)
+        {
+            ShowWatchAnswer("Resume Watch to ask about the active window.");
+            return;
+        }
+        using var turn = CancellationTokenSource.CreateLinkedTokenSource(session, ct);
+        byte[]? pixels = null;
+        try
+        {
+            var (image, text) = await watch.ReadAsync(turn.Token);
+            pixels = image.Bytes;
+            turn.Token.ThrowIfCancellationRequested();
+            answering = turn;
+            ShowWatchAnswer("Answering locally…");
+            var answer = await Orchestrator.AnswerWindowAsync(question, text, pixels, turn.Token);
+            turn.Token.ThrowIfCancellationRequested();
+            if (!WatchAllowed()) { watch.Stop(); return; }
+            if (!watch.IsCurrentWindow) throw new OperationCanceledException();
+            ShowWatchAnswer(answer);
+            audit("Skydive answered a window question locally");
+        }
+        catch (Exception) when (turn.IsCancellationRequested) { }
+        catch (OperationCanceledException)
+        {
+            ShowWatchAnswer("The window changed. Ask again to read the new window.");
+        }
+        catch (Exception)
+        {
+            watch.Stop();
+            WatchStatus.Text = "Watch stopped. Check the active window and your local model's image support.";
+        }
+        finally
+        {
+            if (pixels != null) CryptographicOperations.ZeroMemory(pixels);
+            if (answering == turn) answering = null;
+        }
+    }
+
+    private void ShowWatchAnswer(string message)
+    {
+        WatchAnswer.Text = message;
+        WatchAnswer.Visibility = Visibility.Visible;
+        WatchAnswer.ScrollToHome();
+        WatchAnswer.BringIntoView();
     }
 
     internal void RefreshVoiceGate()
@@ -374,6 +481,7 @@ public partial class SkydiveView : UserControl, IDisposable
 
     private void GoogleGuideClicked(object sender, RoutedEventArgs e)
     {
+        StopScreenWatch();
         try
         {
             var path = Path.Combine(AppContext.BaseDirectory, "GoogleSetup.html");
@@ -387,6 +495,7 @@ public partial class SkydiveView : UserControl, IDisposable
 
     private void GoogleImportClicked(object sender, RoutedEventArgs e)
     {
+        StopScreenWatch();
         if (googleSignInCts != null || isClassicGoogleBusy())
         {
             GoogleInlineStatus.Text = "Finish or cancel the active Google sign-in before importing a new client.";
@@ -412,6 +521,7 @@ public partial class SkydiveView : UserControl, IDisposable
 
     private async void GoogleSignInClicked(object sender, RoutedEventArgs e)
     {
+        StopScreenWatch();
         if (googleSignInCts != null || isClassicGoogleBusy() || disposed)
         {
             if (!disposed) GoogleInlineStatus.Text = "Finish or cancel the active Google sign-in first.";
@@ -590,6 +700,8 @@ public partial class SkydiveView : UserControl, IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        WindowPrivacy.Changed -= CheckProtection;
+        watch?.Dispose();
         disposed = true;
         try { googleSignInCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { downloadCts?.Cancel(); } catch (ObjectDisposedException) { }

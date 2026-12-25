@@ -114,6 +114,19 @@ internal static class InputDriver
         return top;
     }
 
+    // A watch must never fall back to the command driver's remembered target.
+    // When the user types in Dot, follow the visible application just below it.
+    internal static nint WatchWindow()
+    {
+        nint current = GetForegroundWindow();
+        if (current == 0 || GetWindowThreadProcessId(current, out uint pid) == 0 || pid == 0) return 0;
+        if (pid == (uint)Environment.ProcessId) return FindTopExternalWindow();
+        if (!IsWindowVisible(current) || IsIconic(current)) return 0;
+        var cls = new System.Text.StringBuilder(128);
+        if (GetClassNameW(current, cls, cls.Capacity) == 0 || IsShellDesktopClass(cls.ToString())) return 0;
+        return current;
+    }
+
     internal static bool IsSelfOrEmptyTarget(nint hwnd, int pid) =>
         hwnd == 0 || pid == 0 || pid == Environment.ProcessId;
 

@@ -98,6 +98,9 @@ public partial class PanelWindow
             {
                 CancelPicker();
                 DropAttachment();
+                SkydiveView.StopScreenWatch();
+                ProviderView.SignOut();
+                if (ProviderView.Visibility == System.Windows.Visibility.Visible) SelectTab(TabChat);
                 SkydiveView.Orchestrator.StopAll();
             }
             RefreshSensing();

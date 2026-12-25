@@ -1,6 +1,20 @@
 <UserControl x:Class="Dot.Skydive.SkydiveView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <DockPanel>
+    <!-- Keep the indicator and controls visible while scrolling the Skydive tab. -->
+    <Border DockPanel.Dock="Top" CornerRadius="12" Background="{StaticResource Wash}" Padding="10,7" Margin="0,0,5,8">
+      <DockPanel>
+        <Button x:Name="WatchStop" DockPanel.Dock="Right" Content="Stop" AutomationProperties.Name="Stop watching"
+                Click="StopWatchClicked" Visibility="Collapsed" Background="White" Padding="9,5" Margin="6,0,0,0"/>
+        <Button x:Name="WatchToggle" DockPanel.Dock="Right" Content="Watch window" Click="ToggleWatchClicked"
+                Background="White" Foreground="{StaticResource Violet}" Padding="10,5" Margin="5,0,0,0"/>
+        <TextBlock DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE7F4;"
+                   Foreground="{StaticResource Violet}" VerticalAlignment="Center" Margin="0,0,7,0" FontSize="15"/>
+        <TextBlock x:Name="WatchStatus" Text="Watch off · local only" AutomationProperties.LiveSetting="Polite"
+                   Foreground="{StaticResource Violet}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </DockPanel>
+    </Border>
   <ScrollViewer x:Name="SkydiveScroll" VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="0,0,5,4">
       <!-- Live Voice Control Card -->
@@ -40,6 +54,10 @@
             <TextBlock x:Name="CommandHint" Text="Try “open Chrome”" Foreground="#838295" VerticalAlignment="Center" Margin="11,0,8,0" IsHitTestVisible="False" FontSize="12.5"/>
             <Button x:Name="RunCommandButton" Grid.Column="1" Content="Run" Click="RunTyped" Margin="6,0,0,0" Padding="13,7" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}"/>
           </Grid>
+
+          <TextBox x:Name="WatchAnswer" AutomationProperties.Name="Local screen answer" AutomationProperties.LiveSetting="Polite"
+                   Visibility="Collapsed" IsReadOnly="True" IsUndoEnabled="False" ContextMenu="{x:Null}"
+                   MaxHeight="150" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" Margin="0,9,0,0"/>
 
           <Border Background="White" CornerRadius="10" Padding="9,7" Margin="0,9,0,0">
             <StackPanel>
@@ -172,4 +190,5 @@
       </Border>
     </StackPanel>
   </ScrollViewer>
+  </DockPanel>
 </UserControl>

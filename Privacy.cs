@@ -12,9 +12,9 @@ public partial class PanelWindow
 {
     // Internet access is scoped to the selected provider. Never persisted across launches.
     CancellationTokenSource? googleSession;
-    bool Online => OnlineView.Visibility == Visibility.Visible;
+    bool Online => OnlineView.Visibility == Visibility.Visible || ProviderView.Visibility == Visibility.Visible;
     bool GoogleActive => !Online && googleSession is { IsCancellationRequested: false };
-    bool LocalOnly => !Online && !OnlineView.IsSending && googleSession == null && login == null && googleRequests == 0;
+    bool LocalOnly => !Online && !OnlineView.IsSending && !ProviderView.IsSending && googleSession == null && login == null && googleRequests == 0;
     int googleRequests;
     bool CanControl => LocalOnly && prefs.ComputerControl && !picking && attachment == null;
     bool CanRead(Plan plan) => GoogleActive &&
@@ -82,6 +82,7 @@ public partial class PanelWindow
 
     void CancelAccess()
     {
+        SkydiveView.StopScreenWatch();
         busy?.Cancel();
         StopListening();
         voice.Stop();

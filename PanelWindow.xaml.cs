@@ -64,6 +64,11 @@ public partial class PanelWindow : Window, IDisposable
             RefreshSensing,
             () => login != null,
             () => { if (IsVisible) Collapse(); });
+        SkydiveView.CanWatchScreen = () => LocalOnly && !sessionLocked && !picking && !disposed;
+        ProviderView.Initialize(prefs, google, () => prefs.Save(directory), Audit,
+            () => !disposed && !sessionLocked && !picking && login == null && googleRequests == 0 &&
+                !SkydiveView.IsGoogleBusy && !OnlineView.IsSending && WindowState != WindowState.Minimized,
+            () => { if (!disposed) RefreshAccess(); }, RefreshAccounts);
         Preferred.ItemsSource = Dot.Online.OutboundText.Models.Keys;
         Preferred.SelectedItem = prefs.PreferredProvider;
         OnlineView.TransferChanged += () => { if (!disposed) Audit(OnlineView.IsSending ? "Online request started" : "Online request ended"); };
@@ -118,6 +123,12 @@ public partial class PanelWindow : Window, IDisposable
     void SelectTab(Button tab)
     {
         if (picking) return;
+        if (ProviderView.Visibility == Visibility.Visible)
+        {
+            ProviderView.Leave();
+            ProviderView.Visibility = Visibility.Collapsed;
+        }
+        if (tab != TabSkydive) SkydiveView.StopScreenWatch();
         if (tab == TabOnline)
         {
             if (Online) return;
@@ -131,7 +142,8 @@ public partial class PanelWindow : Window, IDisposable
             b.Background = b == tab ? Brushes.White : Brushes.Transparent;
             b.Foreground = Paint(b == tab ? "Violet" : "Secondary");
         }
-        Clear.Visibility = ChatView.Visibility = ShowIf(tab == TabChat);
+        AskHost.Visibility = Clear.Visibility = ChatView.Visibility = ShowIf(tab == TabChat);
+        HighlightAssistant(AskLocal);
         SkydiveView.Visibility = ShowIf(tab == TabSkydive);
         OnlineView.Visibility = ShowIf(tab == TabOnline);
         JobsView.Visibility = ShowIf(tab == TabJobs);
@@ -150,7 +162,10 @@ public partial class PanelWindow : Window, IDisposable
 
     internal void ShowJobs() => SelectTab(TabJobs);
     internal void OpenSkydive() { bubble?.OpenPanel(); SelectTab(TabSkydive); }
-    internal void ToggleSkydiveVoice() => SkydiveView.ToggleVoiceFromHotkey();
+    internal void ToggleSkydiveVoice()
+    {
+        if (!Online && !ProviderView.IsSending) SkydiveView.ToggleVoiceFromHotkey();
+    }
     internal void HideSkydiveHud() => SkydiveView.HideHud();
     internal bool IsListening => ListeningView.Visibility == Visibility.Visible;
     void SetListening(bool active)
@@ -178,6 +193,7 @@ public partial class PanelWindow : Window, IDisposable
 
     internal void Collapse()
     {
+        SkydiveView.StopScreenWatch();
         StopListening();
         VoiceTestResult.Text = "";
         ClearAlternateSpeech();
@@ -206,6 +222,8 @@ public partial class PanelWindow : Window, IDisposable
     void DisplayPrivacy()
     {
         bool ok = WindowPrivacy.Available;
+        if (!WindowPrivacy.Enabled || !ok || WindowState == WindowState.Minimized)
+            ProviderView?.StopScreenWatch();
         PrivateState.Text = WindowPrivacy.Enabled && ok ? "Private: ON" : "Private: OFF";
         PrivateState.Foreground = ok && WindowPrivacy.Enabled ? Paint("Violet") : CaptureReason.Foreground;
         CaptureWarning.Visibility = ShowIf(!WindowPrivacy.Enabled || !ok);
@@ -221,7 +239,7 @@ public partial class PanelWindow : Window, IDisposable
     {
         if (e.Key == Key.Escape)
         {
-            if (SkydiveView.Orchestrator.IsBusy || SkydiveView.Orchestrator.PendingAction != null)
+            if (SkydiveView.IsScreenWatching || SkydiveView.Orchestrator.IsBusy || SkydiveView.Orchestrator.PendingAction != null)
             {
                 SkydiveView.Orchestrator.StopAll();
                 e.Handled = true;
@@ -478,6 +496,7 @@ public partial class PanelWindow : Window, IDisposable
         lifetime.Cancel();
         googleSession?.Dispose();
         OnlineView.Dispose();
+        ProviderView.Dispose();
         SkydiveView.Dispose();
         DropAttachment();
         voice.Dispose();

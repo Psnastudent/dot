@@ -74,7 +74,18 @@ internal static class ScreenPicker
         throw new InvalidOperationException("Windows couldn’t align the picker with your displays. Try again.");
     }
 
-    private static ScreenShot Capture(Drawing.Rectangle area, Drawing.Rectangle[] screens, CancellationToken ct)
+    // The active window can move. Never let consumers refresh its old coordinates.
+    internal static ScreenShot CaptureWindow(Drawing.Rectangle area, Func<bool> isCurrent, CancellationToken ct)
+    {
+        using var pixels = new PhysicalPixels();
+        var displays = Monitors();
+        if (area.Width < 20 || area.Height < 20 || !displays.Any(screen => screen.IntersectsWith(area)))
+            throw new InvalidOperationException("Focus a visible window first.");
+        return Capture(area, displays, ct, isCurrent) with { RefreshArea = null };
+    }
+
+    private static ScreenShot Capture(Drawing.Rectangle area, Drawing.Rectangle[] screens, CancellationToken ct,
+        Func<bool>? isCurrent = null)
     {
         if ((long)area.Width * area.Height > 48_000_000)
             throw new InvalidOperationException("Select a smaller region to keep memory use low.");
@@ -90,7 +101,9 @@ internal static class ScreenPicker
             ct.ThrowIfCancellationRequested();
             ScreenSafety.EnsureAllowed(area);
             ct.ThrowIfCancellationRequested();
+            if (isCurrent != null && !isCurrent()) throw new OperationCanceledException();
             graphics.CopyFromScreen(area.Location, Drawing.Point.Empty, area.Size);
+            if (isCurrent != null && !isCurrent()) throw new OperationCanceledException();
             ScreenSafety.EnsureAllowed(area);
         }
         ct.ThrowIfCancellationRequested();

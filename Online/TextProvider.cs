@@ -65,29 +65,40 @@ internal sealed class TextProvider : IDisposable
     internal async Task<string> SendConfirmedAsync(OutboundText message, string key, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        CheckKey(key);
-        using var request = new HttpRequestMessage(HttpMethod.Post, message.Destination);
         var model = message.Model;
         var text = message.Text;
+        var content = message.Provider switch
+        {
+            "OpenAI" => JsonContent.Create(new { model, input = text, store = false, max_output_tokens = 2048 }),
+            "Gemini" => JsonContent.Create(new
+            {
+                contents = new[] { new { role = "user", parts = new[] { new { text } } } },
+                generationConfig = new { maxOutputTokens = 2048 }
+            }),
+            "Claude" => JsonContent.Create(new { model, max_tokens = 2048,
+                messages = new[] { new { role = "user", content = text } } }),
+            _ => throw new InvalidOperationException("Unknown provider.")
+        };
+        return await SendConfirmedJsonAsync(message, key, content, ct).ConfigureAwait(false);
+    }
+
+    // Share authentication, transport safeguards and reply filtering with reviewed images.
+    internal async Task<string> SendConfirmedJsonAsync(OutboundText message, string key, JsonContent content, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, message.Destination) { Content = content };
+        ct.ThrowIfCancellationRequested();
+        CheckKey(key);
         switch (message.Provider)
         {
             case "OpenAI":
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                request.Content = JsonContent.Create(new { model, input = text, store = false, max_output_tokens = 2048 });
                 break;
             case "Gemini":
                 request.Headers.Add("x-goog-api-key", key);
-                request.Content = JsonContent.Create(new
-                {
-                    contents = new[] { new { role = "user", parts = new[] { new { text } } } },
-                    generationConfig = new { maxOutputTokens = 2048 }
-                });
                 break;
             case "Claude":
                 request.Headers.Add("x-api-key", key);
                 request.Headers.Add("anthropic-version", "2023-06-01");
-                request.Content = JsonContent.Create(new { model, max_tokens = 2048,
-                    messages = new[] { new { role = "user", content = text } } });
                 break;
             default: throw new InvalidOperationException("Unknown provider.");
         }

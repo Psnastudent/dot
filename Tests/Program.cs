@@ -60,6 +60,10 @@ internal static class Program
             Parser();
             Console.WriteLine("PASS language commands and proposal validation");
             SkydiveChecks.Run();
+            ReviewedImageChecks.Run();
+            ComposerIdentityChecks.Run();
+            SkydiveWatchChecks.Run();
+            Console.WriteLine("PASS reviewed provider images, session-only Google verification, local window watch");
             UI(args.FirstOrDefault(a => !a.StartsWith("--")), args.Contains("--live"),args.Contains("--ocr-live") || args.Contains("--live"),
                 args.FirstOrDefault(a => a.StartsWith("--model="))?[8..]);
             Console.WriteLine("PASS Windows controls, rendering, end-to-end scheduled reminder");
@@ -215,6 +219,8 @@ internal static class Program
             Verify(googleStub.Calls == 2 && googleStub.Writes == 0, "only token exchange and identity request");
             Console.WriteLine("PASS Google chooser, email prefill, approval, cancellation and sign-in only");
             SkydiveChecks.CheckPanel(panel, prefs, google, () => signInUrl, Snap);
+            ComposerChecks.Run(panel, Snap);
+            Console.WriteLine("PASS isolated composer, manual screenshot approval, key isolation and cleanup");
             if (liveOcr)
             {
                 var sample = PrivacyChecks.Example("HTTP error 404 Not Found");
