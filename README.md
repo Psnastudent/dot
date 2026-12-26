@@ -8,7 +8,6 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10.0%20Windows-512BD4?logo=dotnet)](https://dotnet.microsoft.com/download/dotnet/10.0)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows)](https://github.com/Psnastudent/dot/releases)
 [![Release](https://img.shields.io/github/v/release/Psnastudent/dot?display_name=tag&color=6E56CF)](https://github.com/Psnastudent/dot/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-218462.svg)](LICENSE)
 
 [Watch Walkthrough](#walkthrough) · [Features](#features) · [Quick Start](#quick-start) · [User Guide](docs/guide.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -56,7 +55,7 @@ Built for low-resource Windows PCs using local Whisper (`ggml-base.en-q5_1.bin` 
 ## Quick Start
 
 ### Option A — Download Windows Release
-1. Download `Dot-v1.9.0-windows.zip` from [GitHub Releases](https://github.com/Psnastudent/dot/releases).
+1. Download the latest Windows release archive from [GitHub Releases](https://github.com/Psnastudent/dot/releases).
 2. Extract to a private folder on `D:` (for example `D:\wt\Dot\out\`).
 3. Run `Dot.exe` (a second launch brings the running orb/panel forward).
 
@@ -114,4 +113,3 @@ Dot/
 - [User Guide](docs/guide.md) — detailed walkthrough of privacy checks, Ollama models, Skydive commands, and Google setup
 - [Contributing](CONTRIBUTING.md) — local test suite, style rules, and PR verification checklist
 - [Security Policy](SECURITY.md) — private vulnerability reporting and security boundaries
-- [License](LICENSE) — MIT License

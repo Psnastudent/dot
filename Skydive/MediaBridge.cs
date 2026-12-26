@@ -40,12 +40,13 @@ internal static class MediaBridge
             if (session != null)
             {
                 sessionApp = FormatAppName(session.SourceAppUserModelId);
+                var status = session.GetPlaybackInfo()?.PlaybackStatus;
                 smtcHandled = actionTarget switch
                 {
-                    "media_play" => await session.TryPlayAsync().AsTask(ct).ConfigureAwait(false)
+                    "media_play" => status == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+                        || await session.TryPlayAsync().AsTask(ct).ConfigureAwait(false)
                         || await session.TryTogglePlayPauseAsync().AsTask(ct).ConfigureAwait(false),
-                    "media_pause" or "media_stop" => await session.TryPauseAsync().AsTask(ct).ConfigureAwait(false)
-                        || await session.TryTogglePlayPauseAsync().AsTask(ct).ConfigureAwait(false),
+                    "media_pause" or "media_stop" => await PauseSessionSafelyAsync(session, status, actionTarget == "media_stop", ct).ConfigureAwait(false),
                     "media_play_pause" => await session.TryTogglePlayPauseAsync().AsTask(ct).ConfigureAwait(false),
                     "media_next" => await session.TrySkipNextAsync().AsTask(ct).ConfigureAwait(false),
                     "media_prev" => await session.TrySkipPreviousAsync().AsTask(ct).ConfigureAwait(false),
@@ -78,6 +79,27 @@ internal static class MediaBridge
             "media_prev" => "Went to previous track" + label + ".",
             _ => "Updated media playback."
         };
+    }
+
+    private static async Task<bool> PauseSessionSafelyAsync(
+        GlobalSystemMediaTransportControlsSession session,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus? status,
+        bool allowStop,
+        CancellationToken ct)
+    {
+        if (status is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused
+            or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
+        {
+            return true;
+        }
+
+        if (await session.TryPauseAsync().AsTask(ct).ConfigureAwait(false))
+            return true;
+        if (allowStop && await session.TryStopAsync().AsTask(ct).ConfigureAwait(false))
+            return true;
+
+        return session.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+            && await session.TryTogglePlayPauseAsync().AsTask(ct).ConfigureAwait(false);
     }
 
     internal static ScreenTarget? FindSpotifyPlayButton(ScreenSnapshot snap, string query, bool allowAnyTrackFallback = false)

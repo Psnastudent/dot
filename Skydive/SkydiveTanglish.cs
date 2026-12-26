@@ -13,6 +13,7 @@ internal static class SkydiveTanglish
         string text = Regex.Replace(clean.Trim(),
             @"^(?:(?:dei|da|di|machan|machi|macha|thala|nanba|bro|anna|akka|konjam|inga\s+paaru|seri|sari)[, ]+)+",
             "", Opt).Trim();
+        text = Regex.Replace(text, @"\b(off|next|play|stop|pause)\s*,\s*", "$1 ", Opt).Trim();
         text = Regex.Replace(text,
             @"(?<=\b(?:pannu|podu|niruthu|moodu|thirappu|thira|paaru|kaattu|sollu|kora|po|maaru|amukku|thed[ua]|vendam|vena|illa|ama|aama|sari|seri|pothum|stop|cancel|play|pause|open|close|ok))[, ]+(?:da|di|pa|ma|nga|machan|machi|macha|bro|thala)+$",
             "", Opt).Trim();
@@ -84,7 +85,7 @@ internal static class SkydiveTanglish
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "volume_mute");
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:(?:adutha|vera|innoru)\s+(?:pattu|song|music)(?:\s+(?:podu|play\s+pannu))?|next\s+(?:pattu|song)(?:\s+(?:podu|play\s+pannu))?|(?:pattu|song|music)\s+mathu|skip\s+(?:pattu|song))$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:(?:adutha|vera|innoru)\s+(?:pattu|song|music)(?:\s+(?:podu|play\s+pannu))?|next\s+(?:pattu|song)(?:\s+(?:podu|play\s+pannu))?|(?:pattu|song|music)\s+(?:mathu|change(?:\s+pannu)?)|skip\s+(?:pattu|song))$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_next");
             return true;
@@ -94,7 +95,9 @@ internal static class SkydiveTanglish
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_prev");
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:(?:pattu|song|music)\s+(?:niruthu|stop\s+pannu|pause\s+pannu|close\s+pannu|vendam)|(?:pause|stop)\s+(?:pattu|song)|pause\s+pannu|music\s+off\s+pannu)$", Opt))
+        if (Regex.IsMatch(lower,
+            @"^(?:(?:the|this|my)\s+)?(?:(?:pattu|song|music)\s+)?(?:off|aaf|pause)\s+pannu$|^(?:(?:pattu|song|music)\s+(?:niruthu|stop\s+pannu|pause\s+pannu|close\s+pannu|off\s+pannu|aaf\s+pannu|vendam)|(?:pause|stop|off)\s+(?:(?:the|this)\s+)?(?:pattu|song|music))$|^spotify\s+(?:off|pause|stop)\s+pannu$",
+            Opt))
         {
             action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_pause");
             return true;
@@ -258,21 +261,37 @@ internal static class SkydiveTanglish
         string[] tokens = SkydivePhonetics.Tokenize(lower);
         if (tokens.Length is < 2 or > 4) return false;
 
-        bool hasSong = false, hasNext = false, hasPrev = false, hasPlay = false, hasPause = false;
-        foreach (string token in tokens)
+        int songIdx = -1, pauseIdx = -1, nextIdx = -1, prevIdx = -1, playIdx = -1;
+        for (int i = 0; i < tokens.Length; i++)
         {
-            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.SongNouns) >= 80) hasSong = true;
-            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.NextWords) >= 80) hasNext = true;
-            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PrevWords) >= 80) hasPrev = true;
-            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PlayVerbs) >= 80) hasPlay = true;
-            if (SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PauseVerbs) >= 80) hasPause = true;
+            string token = tokens[i];
+            if (token is "pannu" or "panno" or "pano") continue;
+
+            int pauseScore = SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PauseVerbs);
+            int nextScore = SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.NextWords);
+            int prevScore = SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PrevWords);
+            int playScore = SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.PlayVerbs);
+            int songScore = SkydivePhonetics.ScoreWordAgainstSet(token, SkydivePhonetics.SongNouns);
+
+            int topAction = Math.Max(Math.Max(pauseScore, nextScore), Math.Max(prevScore, playScore));
+            if (topAction >= 80 && topAction >= songScore)
+            {
+                if (pauseScore == topAction && pauseIdx < 0) pauseIdx = i;
+                else if (nextScore == topAction && nextIdx < 0) nextIdx = i;
+                else if (prevScore == topAction && prevIdx < 0) prevIdx = i;
+                else if (playScore == topAction && playIdx < 0) playIdx = i;
+            }
+            else if (songScore >= 80 && songIdx < 0)
+            {
+                songIdx = i;
+            }
         }
 
-        if (!hasSong) return false;
-        if (hasNext) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_next"); return true; }
-        if (hasPrev) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_prev"); return true; }
-        if (hasPause) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_pause"); return true; }
-        if (hasPlay) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play"); return true; }
+        if (songIdx < 0) return false;
+        if (pauseIdx >= 0 && pauseIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_pause"); return true; }
+        if (nextIdx >= 0 && nextIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_next"); return true; }
+        if (prevIdx >= 0 && prevIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_prev"); return true; }
+        if (playIdx >= 0 && playIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play"); return true; }
         return false;
     }
 

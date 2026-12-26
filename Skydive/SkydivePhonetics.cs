@@ -14,13 +14,13 @@ internal static class SkydivePhonetics
         ["song", "songs", "songa", "sanga", "songu", "sangu", "pattu", "patu", "paatu", "paattu", "paata", "patta", "paadal", "music", "track", "audio"];
 
     internal static readonly string[] PlayVerbs =
-        ["play", "podu", "podo", "pannu", "pane", "panne", "thodangu", "resume", "start"];
+        ["play", "podu", "podo", "pane", "panne", "thodangu", "resume", "start"];
 
     internal static readonly string[] PauseVerbs =
-        ["niruthu", "nirthu", "stop", "pause", "close", "moodu", "mudu", "cut", "vendam", "pothum"];
+        ["niruthu", "nirthu", "stop", "pause", "close", "moodu", "mudu", "cut", "vendam", "pothum", "off", "aaf"];
 
     internal static readonly string[] NextWords =
-        ["adutha", "next", "mathu", "maathu", "vera", "innoru", "skip", "change"];
+        ["adutha", "next", "mathu", "maathu", "vera", "innoru", "skip"];
 
     internal static readonly string[] PrevWords =
         ["munnadi", "pinnadi", "previous", "prev", "back"];
@@ -81,6 +81,8 @@ internal static class SkydivePhonetics
         text = Regex.Replace(text, @"\b(?<verb>open|close|stop|pause|mute|click|press|send|type|scroll|search|explain|check|restart|refresh)\s*(?:pann?u|pane|panne|panu|pan|pen|panno|pano)\b", "${verb} pannu", Opt);
 
         // General Tanglish verb/direction phonetic cleanup
+        text = Regex.Replace(text, @"\bnext\s+(?:is\s+)?(?:ang\s*po|angpo|sang\s*po|sangpo|song\s*po|song\s*podu)\b", "next song podu", Opt);
+        text = Regex.Replace(text, @"\b(?:s[aã]o\s*nde?|sao\s*nd[ae]?|sound(?:u|a|e)?|satham)\s+(?:ah\s+)?(?:kore|korai|kora|kurai|kura)\b", "sound kora", Opt);
         text = Regex.Replace(text, @"\b(?:panno|pano|pannunga|pannuda|panu)\b", "pannu", Opt);
         text = Regex.Replace(text, @"\b(?:podo|podunga|poduda|podu da)\b", m => m.Value.Contains("da", StringComparison.OrdinalIgnoreCase) ? "podu da" : "podu", Opt);
         text = Regex.Replace(text, @"\b(?:niruthunga|nirthu|neruthu|neeruthu|nirothu)\b", "niruthu", Opt);
@@ -114,10 +116,12 @@ internal static class SkydivePhonetics
 
     internal static int ScoreWordAgainstSet(string token, string[] words)
     {
+        if (string.IsNullOrWhiteSpace(token)) return 0;
+        string clean = token.Trim();
         int best = 0;
         foreach (string w in words)
         {
-            int s = ScoreNameMatch(w, token);
+            int s = ScoreTokenPair(w, clean);
             if (s > best) best = s;
             if (best == 100) break;
         }

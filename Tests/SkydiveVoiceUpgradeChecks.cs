@@ -66,6 +66,31 @@ internal static class SkydiveVoiceUpgradeChecks
             "Tanglish another song -> next track");
         Check(SkydiveParser.Parse("sanga stop pannu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" },
             "Tanglish songa stop -> pause");
+        Check(SkydiveParser.Parse("Off pannu.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" },
+            "real voice slip: Off pannu pauses instead of playing");
+        Check(SkydiveParser.Parse("Off, pannu.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" },
+            "real voice slip: Off, pannu pauses cleanly");
+        Check(SkydiveParser.Parse("Spotify off pannu.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" },
+            "Spotify off pannu pauses playback");
+        Check(SkydiveParser.Parse("Song of play pannu.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
+            "real voice slip: Song of play pannu still plays");
+        Check(SkydiveParser.Parse("Sangah pannu.", false, false)?.Target != "media_next",
+            "Sangah pannu must not skip to next track");
+        Check(SkydiveParser.Parse("Next is Angpo.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_next" },
+            "real voice slip: Next is Angpo -> next track");
+        Check(SkydiveParser.Parse("Next, the song.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_next" },
+            "Next, the song -> next track");
+        Check(SkydiveParser.Parse("Next to song.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_next" },
+            "Next to song -> next track");
+        Check(SkydiveParser.Parse("São nde kore.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "volume_down" },
+            "real voice slip: Sao nde kore -> volume down");
+        Check(SkydiveParser.Parse("previous song quote.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_prev" } &&
+              SkydiveParser.Parse("Previous song poem.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_prev" },
+            "previous song with trailing noise stays previous track");
+        Check(SkydiveParser.Parse("Have fun, man!", false, false) == null,
+            "casual noise phrase never triggers playback");
+        Check(WhisperSpeechEngine.IsLikelyNoiseHallucination("그가가 넸요.", 0.80f, 0.10f, commandMode: true),
+            "command mode filters Hangul Whisper noise hallucinations");
         Check(SkydiveParser.Parse("chrome ah open pannu", false, false) is { Intent: SkydiveIntent.OpenApp, Target: "Chrome" },
             "Tanglish accusative -ah app open");
         Check(SkydiveParser.Parse("keezha thallu", false, false) is { Intent: SkydiveIntent.Scroll, Amount: < 0 },

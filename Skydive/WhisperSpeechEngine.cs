@@ -278,17 +278,17 @@ internal sealed class WhisperSpeechEngine : IDisposable
     // the contacts, app names or command vocabulary used by the automation recognizer.
     internal Task<string> TranscribeConversationAsync(float[] samples16k, ConversationLanguage language, CancellationToken ct) =>
         DecodeAsync(samples16k, ConversationPath(language), ConversationLanguageCode(language),
-            language == ConversationLanguage.Tamil ? "தமிழில் இயல்பான உரையாடல்." : null, ct);
+            language == ConversationLanguage.Tamil ? "தமிழில் இயல்பான உரையாடல்." : null, commandMode: false, ct);
 
     internal Task<string> TranscribeAsync(float[] samples16k, string? promptHint, CancellationToken ct)
     {
         string path = ModelPath;
         return DecodeAsync(samples16k, path, IsEnglishOnlyModel(path) ? "en" : "auto",
-            string.IsNullOrWhiteSpace(promptHint) ? DefaultPrompt : promptHint, ct);
+            string.IsNullOrWhiteSpace(promptHint) ? DefaultPrompt : promptHint, commandMode: true, ct);
     }
 
     private async Task<string> DecodeAsync(float[] samples16k, string path, string language,
-        string? prompt, CancellationToken ct)
+        string? prompt, bool commandMode, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ct.ThrowIfCancellationRequested();
@@ -330,7 +330,7 @@ internal sealed class WhisperSpeechEngine : IDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(seg.Text)) continue;
-                if (IsLikelyNoiseHallucination(seg.Text, seg.Probability, seg.NoSpeechProbability)) continue;
+                if (IsLikelyNoiseHallucination(seg.Text, seg.Probability, seg.NoSpeechProbability, commandMode)) continue;
                 if (sb.Length > 0) sb.Append(' ');
                 sb.Append(seg.Text.Trim());
             }
@@ -342,17 +342,34 @@ internal sealed class WhisperSpeechEngine : IDisposable
         }
     }
 
-    internal static bool IsLikelyNoiseHallucination(string rawText, float probability, float noSpeechProbability)
+    internal static bool IsLikelyNoiseHallucination(string rawText, float probability, float noSpeechProbability, bool commandMode = false)
     {
         string text = CleanTranscript(rawText);
         if (text.Length == 0) return true;
         if (noSpeechProbability > 0.65f || probability < 0.25f) return true;
+        if (commandMode && ContainsUnsupportedScript(text)) return true;
 
         string lower = text.TrimEnd('.', '!', '?', ',').Trim().ToLowerInvariant();
         if (lower is "thank you" or "thanks for watching" or "thank you for watching"
             or "you" or "bye" or "bye bye" or "mbc" or "subtitles by")
         {
             return probability < 0.65f || noSpeechProbability > 0.35f;
+        }
+        return false;
+    }
+
+    private static bool ContainsUnsupportedScript(string text)
+    {
+        foreach (char c in text)
+        {
+            // Hangul / CJK / Kana / Cyrillic / Arabic hallucinations from short noisy Tanglish clips
+            if ((c >= '\u1100' && c <= '\u11FF') ||
+                (c >= '\u3040' && c <= '\u30FF') ||
+                (c >= '\u4E00' && c <= '\u9FFF') ||
+                (c >= '\uAC00' && c <= '\uD7AF') ||
+                (c >= '\u0400' && c <= '\u04FF') ||
+                (c >= '\u0600' && c <= '\u06FF'))
+                return true;
         }
         return false;
     }
