@@ -23,7 +23,7 @@ If Dot is installed, launch `D:\wt\Dot\out\Dot.exe`. A second launch brings the 
 
 **Local** uses Ollama on your PC. [Skydive Watch and selected regions](docs/guide.md#screen-questions) work without a Google account.
 
-**ChatGPT**, **Gemini** and **Claude** open their own sign-in pages in Dot’s [virtual browser](docs/guide.md#online-chat-in-the-composer). Select a region with **Take screenshot** or choose a PNG or JPEG with **Attach screenshot**. Check the image, destination and optional question before clicking **Approve & attach**. The provider may upload the image immediately. Check its draft before sending the message yourself.
+**ChatGPT**, **Gemini** and **Claude** open their own sign-in pages in Dot’s [virtual browser](docs/guide.md#online-chat-in-the-composer). **Take screenshot** instantly captures the full display (respecting ScreenSafety checks) and sends the image directly into the open provider chat box; **Attach screenshot** lets you pick and review a PNG or JPEG before attaching. Check the provider’s draft before pressing Send yourself.
 
 **Watch window** in a provider tab requires [verified Gmail](docs/guide.md#verify-gmail-for-watch) and **Private: ON**. Watching stays local. Only the single image you approve goes to the selected provider. For text-only chat with your own API keys, choose **Online**.
 

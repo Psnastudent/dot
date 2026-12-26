@@ -85,12 +85,11 @@ Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Se
 2. Some services restrict embedded login. **Account → System browser** opens a separate browser session that can appear in a screen share. Signing in there leaves Dot’s browser session unchanged. You can also use your own API key in **Online**. Provider fees may apply.
 3. To return to Dot’s local assistant, select **Local** at the bottom. Changing providers closes the current page and discards pending screenshot reviews. Finish any unsent website drafts first.
 
-### Review a screenshot before sharing
+### Send or review a screenshot
 
-1. Open **ChatGPT**, **Gemini** or **Claude** and sign in.
-2. Choose **Take screenshot** to manually select a region or **Attach screenshot** to pick a PNG or JPEG file. Both options work without Gmail verification. Wait for the chat page to load first.
-3. Check the destination and image. Click the image to zoom. You can type an optional question for an empty chat box. **Cancel** clears the review without handing the image to the page.
-4. **Approve & attach** gives the page access to the reviewed image and optional question. The site may upload the image right away. Check the website draft before you press Send. If Dot cannot confirm the attachment, inspect the draft before trying again. Website controls can change.
+1. Open **ChatGPT**, **Gemini** or **Claude** and sign in. Wait for the chat page to load first.
+2. Click **Take screenshot** to instantly hide Dot, capture the full display (blocking sensitive windows automatically), and place the image directly into the active provider’s chat composer.
+3. Or click **Attach screenshot** to pick a PNG or JPEG file and review the destination, image, and optional question before clicking **Approve & attach**. Check the website draft before you press Send. If Dot cannot confirm the attachment, inspect the draft before trying again. Website controls can change.
 
 ### Verify Gmail for Watch
 

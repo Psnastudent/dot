@@ -93,6 +93,13 @@ internal static class ProviderBrowserChecks
         browser.Leave();
         Check(browser.CurrentProvider == "" && browser.CurrentUrl == "" && !browser.IsReady &&
             !browser.SendToPageAsync("QUJD", null).GetAwaiter().GetResult(), "offline browser leaves no active target");
+
+        var m1 = new System.Drawing.Rectangle(0, 0, 1920, 1080);
+        var m2 = new System.Drawing.Rectangle(1920, 0, 1920, 1080);
+        Check(Dot.Capture.ScreenPicker.MatchMonitor(m2, [m1, m2]) == m2 &&
+              Dot.Capture.ScreenPicker.MatchMonitor(new System.Drawing.Rectangle(2000, 100, 200, 200), [m1, m2]) == m2 &&
+              Dot.Capture.ScreenPicker.MatchMonitor(new System.Drawing.Rectangle(-5000, 0, 100, 100), [m1, m2]) == m1,
+            "full-screen capture targets active display monitor");
         Console.WriteLine("PASS provider sign-in boundaries, chat destination and draft checks");
     }
 

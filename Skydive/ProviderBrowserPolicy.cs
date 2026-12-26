@@ -134,9 +134,10 @@ internal static class ProviderBrowserPolicy
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
   const blockers = 'dialog[open], [aria-modal=true], [type=password], [autocomplete=one-time-code]';
   if (Array.from(document.querySelectorAll(blockers)).some(visible)) return 'dialog-open';
-  const candidates = Array.from(document.querySelectorAll({{JsonSerializer.Serialize(selector)}}))
+  const rawMatches = Array.from(document.querySelectorAll({{JsonSerializer.Serialize(selector)}}))
     .filter(el => !el.disabled && !el.readOnly && el.getAttribute('aria-disabled') !== 'true' &&
       !el.closest('[inert], [aria-hidden=true]') && visible(el));
+  const candidates = rawMatches.filter(el => !rawMatches.some(other => other !== el && el.contains(other)));
   if (candidates.length !== 1) return 'no-composer';
   const composer = candidates[0];
   const promptText = {{encodedPrompt}};

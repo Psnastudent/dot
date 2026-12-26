@@ -204,27 +204,43 @@ public partial class ProviderAsk : UserControl, IDisposable
     {
         if (!Active || !Compose.IsVisible || operation != null) return;
         string provider = Provider;
-        await RunAsync("Region screenshot", async ct =>
+        if (!ProviderBrowserPolicy.CanAttach(provider, browser.CurrentUrl))
         {
-            ScreenShot? shot;
-            if (CaptureOverride != null)
-                shot = await CaptureOverride(ct);
-            else if (Window.GetWindow(this) is PanelWindow win)
-                shot = await win.PickScreenForProviderAsync(ct);
-            else
-                shot = await ScreenPicker.PickAsync(ct);
+            Status.Text = $"Open a chat on {Label} first, then click Take screenshot.";
+            return;
+        }
+        await RunAsync("Instant full-screen capture", async ct =>
+        {
+            ScreenShot? shot = null;
+            try
+            {
+                if (CaptureOverride != null)
+                    shot = await CaptureOverride(ct);
+                else if (Window.GetWindow(this) is PanelWindow win)
+                    shot = await win.CaptureFullScreenForProviderAsync(ct);
+                else
+                    shot = await ScreenPicker.CaptureFullScreenAsync(0, ct);
 
-            if (shot == null)
-            {
-                if (!ct.IsCancellationRequested) Status.Text = "Screenshot cancelled.";
-                return;
+                if (shot == null)
+                {
+                    if (!ct.IsCancellationRequested) Status.Text = "Screenshot cancelled.";
+                    return;
+                }
+                if (ct.IsCancellationRequested || !Active || provider != Provider ||
+                    !ProviderBrowserPolicy.CanAttach(provider, browser.CurrentUrl))
+                    return;
+
+                string b64 = Convert.ToBase64String(shot.Bytes);
+                bool inserted = DirectAttachOverride != null
+                    ? await DirectAttachOverride(b64, null)
+                    : await browser.SendToPageAsync(b64, null);
+                ct.ThrowIfCancellationRequested();
+                Status.Text = inserted
+                    ? $"Full screen sent to {Label} chat."
+                    : $"Open the {Label} chat box and try Take screenshot again.";
+                audit(provider + (inserted ? " instant screenshot sent to chat" : " instant screenshot unconfirmed"));
             }
-            if (ct.IsCancellationRequested || !Active || provider != Provider)
-            {
-                Clear(shot);
-                return;
-            }
-            ReviewScreenshot(shot, false);
+            finally { Clear(shot); }
         });
     }
 

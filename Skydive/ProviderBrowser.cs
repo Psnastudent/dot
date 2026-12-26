@@ -93,6 +93,9 @@ internal sealed class ProviderBrowser : IDisposable
         if (disposed || !ready || !EmbeddedBrowserEnabled || authPopup != null || !host.IsVisible || view == null ||
             string.IsNullOrEmpty(base64Png) || !ProviderBrowserPolicy.CanAttach(CurrentProvider, url) ||
             view.CoreWebView2?.Source != url) return false;
+        view.Focus();
+        await Task.Yield();
+        if (disposed || view != control || view.CoreWebView2?.Source != url) return false;
         string script = ProviderBrowserPolicy.BuildComposerAttachScript(CurrentProvider, url, base64Png, questionText);
         string raw = await view.ExecuteScriptAsync(script);
         return view == control && raw is "\"attached-paste\"" or "\"attached-drop\"" or

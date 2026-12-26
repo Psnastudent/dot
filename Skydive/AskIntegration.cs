@@ -39,10 +39,11 @@ public partial class PanelWindow
             Left = Math.Max(area.Left + 8, Math.Min(rightEdge - targetWidth, area.Right - targetWidth - 8));
     }
 
-    internal async Task<ScreenShot?> PickScreenForProviderAsync(CancellationToken ct)
+    internal async Task<ScreenShot?> CaptureFullScreenForProviderAsync(CancellationToken ct)
     {
         if (picking || sessionLocked || disposed || ProviderView.Visibility != Visibility.Visible) return null;
         voice.Stop();
+        nint hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, ct);
         captureSession = session;
         picking = true;
@@ -52,7 +53,9 @@ public partial class PanelWindow
         bubble?.Hide();
         try
         {
-            return await ScreenPicker.PickAsync(session.Token);
+            await Task.Yield();
+            await Task.Delay(50, session.Token);
+            return await ScreenPicker.CaptureFullScreenAsync(hwnd, session.Token);
         }
         finally
         {

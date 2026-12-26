@@ -172,6 +172,38 @@ internal static class ScreenPicker
         return bytes;
     }
 
+    internal static Task<ScreenShot> CaptureFullScreenAsync(nint preferredWindow, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return Task.FromCanceled<ScreenShot>(ct);
+        Drawing.Rectangle[] screens;
+        Drawing.Rectangle monitorBounds;
+        using (new PhysicalPixels())
+        {
+            screens = Monitors();
+            monitorBounds = MonitorForWindow(preferredWindow, screens);
+        }
+        return Task.Run(() => Capture(monitorBounds, screens, ct) with { RefreshArea = null }, ct);
+    }
+
+    internal static Drawing.Rectangle MatchMonitor(Drawing.Rectangle target, Drawing.Rectangle[] screens)
+    {
+        foreach (var screen in screens)
+            if (screen == target) return screen;
+        foreach (var screen in screens)
+            if (screen.IntersectsWith(target)) return screen;
+        return screens[0];
+    }
+
+    private static Drawing.Rectangle MonitorForWindow(nint hwnd, Drawing.Rectangle[] screens)
+    {
+        if (hwnd == 0) return screens[0];
+        nint monitor = MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
+        if (monitor == 0) return screens[0];
+        var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfoW(monitor, ref info)) return screens[0];
+        return MatchMonitor(info.rcMonitor.Bounds, screens);
+    }
+
     private static Drawing.Rectangle[] Monitors()
     {
         var result = new List<Drawing.Rectangle>();
@@ -203,8 +235,18 @@ internal static class ScreenPicker
         public int Left, Top, Right, Bottom;
         public readonly Drawing.Rectangle Bounds => Drawing.Rectangle.FromLTRB(Left, Top, Right, Bottom);
     }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public NativeRect rcMonitor;
+        public NativeRect rcWork;
+        public uint dwFlags;
+    }
     private delegate bool MonitorProc(nint monitor, nint dc, ref NativeRect rect, nint data);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc callback, nint data);
+    [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll", SetLastError = true)] private static extern nint SetThreadDpiAwarenessContext(nint context);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool GetWindowRect(nint window, out NativeRect bounds);

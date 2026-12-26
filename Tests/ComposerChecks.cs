@@ -45,22 +45,32 @@ internal static class ComposerChecks
         Check(view.BrowserHost.Text.Contains("chatgpt.com", StringComparison.Ordinal), "ChatGPT host shown");
         snap("ProviderBrowser");
 
-        // Manual region selection remains local until a separate approval.
+        // Take screenshot captures full screen immediately and sends it straight to the open chat.
         var taken = PrivacyChecks.Example().Picture!;
         string takenPayload = Convert.ToBase64String(taken.Bytes);
         view.CaptureOverride = _ => Task.FromResult<Capture.ScreenShot?>(taken);
         Click(view.Capture);
         p.Dispatcher.Invoke(delegate { }, System.Windows.Threading.DispatcherPriority.Background);
-        Check(attachCalls == 0 && view.ReviewPane.IsVisible && view.ReviewImage.Source == taken.Preview,
-            "region is frozen for review before any page access");
+        Check(attachCalls == 1 && !view.ReviewPane.IsVisible && lastProvider == "OpenAI" &&
+            lastPayload == takenPayload && lastQuestion == "",
+            "Take screenshot sends directly to ChatGPT without opening review");
+        Check(taken.Bytes.All(x => x == 0), "captured screenshot buffer cleared");
+        view.CaptureOverride = null;
+        attachCalls = 0;
+
+        // Manual file/watch screenshot still previews in ReviewPane before attaching.
+        var staged = PrivacyChecks.Example().Picture!;
+        string stagedPayload = Convert.ToBase64String(staged.Bytes);
+        view.ReviewScreenshot(staged, false);
+        Check(view.ReviewPane.IsVisible && view.ReviewImage.Source == staged.Preview,
+            "manual review freezes selected screenshot");
         view.Question.Text = "Explain this error";
         snap("ProviderReview");
         Click(view.ApproveImage);
         Click(view.ApproveImage);
-        Check(attachCalls == 1 && lastProvider == "OpenAI" && lastPayload == takenPayload && lastQuestion == "Explain this error",
+        Check(attachCalls == 1 && lastProvider == "OpenAI" && lastPayload == stagedPayload && lastQuestion == "Explain this error",
             "one approved image and question reach ChatGPT exactly once");
-        Check(taken.Bytes.All(x => x == 0), "captured screenshot buffer cleared");
-        view.CaptureOverride = null;
+        Check(staged.Bytes.All(x => x == 0), "reviewed screenshot buffer cleared");
 
         // Test cancellation and provider switching with a pending image.
         var shot1 = PrivacyChecks.Example().Picture!;
