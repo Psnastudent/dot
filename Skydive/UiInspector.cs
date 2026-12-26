@@ -28,44 +28,55 @@ internal sealed record ScreenSnapshot(
     Rectangle WindowBounds,
     IReadOnlyList<ScreenTarget> Controls,
     string OcrText,
-    IReadOnlyList<ScreenTarget> OcrWords);
+    IReadOnlyList<ScreenTarget> OcrWords,
+    DateTimeOffset CapturedAt = default);
 
 /// <summary>Fast i3-compatible screen understanding via Windows UI Automation + Windows OCR bounding boxes.</summary>
 internal static class UiInspector
 {
+    internal static bool IsFresh(ScreenSnapshot snap, TimeSpan? maxAge = null) =>
+        snap.CapturedAt != default &&
+        DateTimeOffset.UtcNow - snap.CapturedAt <= (maxAge ?? TimeSpan.FromMilliseconds(1500));
+
     internal static async Task<ScreenSnapshot> CaptureAsync(nint targetHwnd, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (targetHwnd == 0) targetHwnd = GetForegroundWindow();
-        if (targetHwnd == 0)
-            return new ScreenSnapshot(0, "", "", false, Rectangle.Empty, [], "", []);
-
-        GetWindowThreadProcessId(targetHwnd, out uint pid);
-        if (pid == (uint)Environment.ProcessId)
-            return new ScreenSnapshot(targetHwnd, "Dot", "Dot", false, Rectangle.Empty, [], "", []);
-
         string procName = "";
-        try
+        string title = "";
+        Rectangle bounds = Rectangle.Empty;
+        bool safeInitial = true;
+
+        using (new ScreenPicker.PhysicalPixels())
         {
-            using var proc = Process.GetProcessById((int)pid);
-            procName = proc.ProcessName;
-        }
-        catch { /* process may have exited */ }
+            if (targetHwnd == 0) targetHwnd = GetForegroundWindow();
+            if (targetHwnd == 0)
+                return new ScreenSnapshot(0, "", "", false, Rectangle.Empty, [], "", [], DateTimeOffset.UtcNow);
 
-        string title = ReadWindowTitle(targetHwnd);
-        Rectangle bounds = ReadWindowBounds(targetHwnd);
+            GetWindowThreadProcessId(targetHwnd, out uint pid);
+            if (pid == (uint)Environment.ProcessId)
+                return new ScreenSnapshot(targetHwnd, "Dot", "Dot", false, Rectangle.Empty, [], "", [], DateTimeOffset.UtcNow);
 
-        if (!InputDriver.IsWindowSafe(procName, title, () => ScreenSafety.IsRegularBrowser(targetHwnd)))
-            return new ScreenSnapshot(targetHwnd, procName, title, true, bounds, [], "", []);
-
-        if (bounds.Width > 0 && bounds.Height > 0)
-        {
-            try { ScreenSafety.EnsureAllowed(bounds); }
-            catch (InvalidOperationException)
+            try
             {
-                return new ScreenSnapshot(targetHwnd, procName, title, true, bounds, [], "", []);
+                using var proc = Process.GetProcessById((int)pid);
+                procName = proc.ProcessName;
+            }
+            catch { /* process may have exited */ }
+
+            title = ReadWindowTitle(targetHwnd);
+            bounds = ReadWindowBounds(targetHwnd);
+
+            if (!InputDriver.IsWindowSafe(procName, title, () => ScreenSafety.IsRegularBrowser(targetHwnd)))
+                safeInitial = false;
+            else if (bounds.Width > 0 && bounds.Height > 0)
+            {
+                try { ScreenSafety.EnsureAllowed(bounds); }
+                catch (InvalidOperationException) { safeInitial = false; }
             }
         }
+
+        if (!safeInitial)
+            return new ScreenSnapshot(targetHwnd, procName, title, true, bounds, [], "", [], DateTimeOffset.UtcNow);
 
         // Run bounded UIA crawl on a short-lived background task so a hung app cannot freeze Dot.
         var uiaTask = Task.Run(() => CrawlControls(targetHwnd));
@@ -81,9 +92,9 @@ internal static class UiInspector
         var (ocrText, ocrWords) = await ocrTask.ConfigureAwait(false);
 
         if (LocalOcr.Sensitive(ocrText))
-            return new ScreenSnapshot(targetHwnd, procName, title, true, bounds, [], "", []);
+            return new ScreenSnapshot(targetHwnd, procName, title, true, bounds, [], "", [], DateTimeOffset.UtcNow);
 
-        return new ScreenSnapshot(targetHwnd, procName, title, false, bounds, controls, ocrText, ocrWords);
+        return new ScreenSnapshot(targetHwnd, procName, title, false, bounds, controls, ocrText, ocrWords, DateTimeOffset.UtcNow);
     }
 
     // For a user's click/open command, require a unique location. Duplicate representations
@@ -335,11 +346,50 @@ internal static class UiInspector
         return prev[b.Length] <= maxDist;
     }
 
+    internal static bool VerifyTargetStillPresent(nint hwnd, ScreenTarget target, out Rectangle refreshedBounds)
+    {
+        refreshedBounds = target.Bounds;
+        if (hwnd == 0) return false;
+        if (target.Source != "UIA")
+            return target.Bounds.Width > 1 && target.Bounds.Height > 1;
+        try
+        {
+            using var _ = new ScreenPicker.PhysicalPixels();
+            var root = AutomationElement.FromHandle(hwnd);
+            if (root == null) return false;
+            var cond = new AndCondition(
+                new PropertyCondition(AutomationElement.NameProperty, target.Label),
+                BuildInteractiveCondition());
+            var matches = root.FindAll(TreeScope.Descendants, cond);
+            foreach (AutomationElement el in matches)
+            {
+                try
+                {
+                    if (el.Current.IsOffscreen) continue;
+                    var rect = el.Current.BoundingRectangle;
+                    if (!rect.IsEmpty && rect.Width >= 4 && rect.Height >= 4 &&
+                        Math.Abs(rect.X - target.Bounds.X) <= 24 && Math.Abs(rect.Y - target.Bounds.Y) <= 24)
+                    {
+                        refreshedBounds = new Rectangle((int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height);
+                        return true;
+                    }
+                }
+                catch { /* try next */ }
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal static bool TryInvokeControl(nint hwnd, ScreenTarget target)
     {
         if (hwnd == 0 || target.Source != "UIA") return false;
         try
         {
+            using var _ = new ScreenPicker.PhysicalPixels();
             var root = AutomationElement.FromHandle(hwnd);
             if (root == null) return false;
             var cond = new AndCondition(
@@ -408,6 +458,7 @@ internal static class UiInspector
         var results = new List<ScreenTarget>(48);
         try
         {
+            using var _ = new ScreenPicker.PhysicalPixels();
             var root = AutomationElement.FromHandle(hwnd);
             if (root == null) return results;
 
@@ -450,16 +501,20 @@ internal static class UiInspector
 
         try
         {
-            using var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bitmap))
-                g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
+            byte[] png;
+            using (new ScreenPicker.PhysicalPixels())
+            {
+                using var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(bitmap))
+                    g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size, CopyPixelOperation.SourceCopy);
 
-            // Re-verify after CopyFromScreen to close TOCTOU window changes.
-            ScreenSafety.EnsureAllowed(bounds);
+                // Re-verify after CopyFromScreen to close TOCTOU window changes.
+                ScreenSafety.EnsureAllowed(bounds);
 
-            using var ms = new MemoryStream();
-            bitmap.Save(ms, ImageFormat.Png);
-            byte[] png = ms.ToArray();
+                using var ms = new MemoryStream();
+                bitmap.Save(ms, ImageFormat.Png);
+                png = ms.ToArray();
+            }
 
             var engine = OcrEngine.TryCreateFromUserProfileLanguages();
             if (engine == null) return ("", []);
@@ -501,6 +556,7 @@ internal static class UiInspector
 
     internal static Rectangle ReadWindowBounds(nint hwnd)
     {
+        using var _ = new ScreenPicker.PhysicalPixels();
         if (DwmGetWindowAttribute(hwnd, 9, out NativeRect rect, 16) == 0 || GetWindowRect(hwnd, out rect))
             return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
         return Rectangle.Empty;

@@ -69,6 +69,8 @@ internal static class Program
             Console.WriteLine("PASS language commands and proposal validation");
             SkydiveChecks.Run();
             SkydiveVoiceUpgradeChecks.Run();
+            ActionPolicyChecks.Run();
+            SkydiveAcceptanceChecks.Run();
             ConversationChecks.Run();
             TamilVoiceChecks.Run();
             ReviewedImageChecks.Run();

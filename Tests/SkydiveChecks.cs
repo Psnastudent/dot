@@ -588,6 +588,26 @@ internal static class SkydiveChecks
         skydive.NameList.BringIntoView();
         snap("SkydiveNames");
 
+        // Verify Skydive Conversation UI wiring & Tamil/Tanglish persistence
+        skydive.ConversationModeCheck.IsChecked = true;
+        skydive.ConversationModeCheck.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Check(skydive.Orchestrator.ConversationMode && prefs.Skydive.ConversationMode &&
+            skydive.ConversationLanguagePicker.Visibility == System.Windows.Visibility.Visible,
+            "Skydive Conversation UI switch activates conversation mode and language picker");
+        skydive.ConversationLanguagePicker.SelectedIndex = 2; // Tanglish
+        Check(skydive.Orchestrator.ReplyLanguage == Dot.Assistant.ConversationLanguage.Tanglish &&
+            prefs.Skydive.ConversationLanguageName == "Tanglish",
+            "Conversation language selector persists Tanglish choice");
+        skydive.Orchestrator.SimulateUtteranceAsync("vanakkam").GetAwaiter().GetResult();
+        Check(skydive.TranscriptBox.Text.Contains("Skydive:", StringComparison.Ordinal),
+            "Conversation UI produces local reply without invoking desktop actions");
+        skydive.ConversationModeCheck.IsChecked = false;
+        skydive.ConversationModeCheck.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        skydive.TranscriptBox.Clear();
+        Check(!skydive.Orchestrator.ConversationMode && !prefs.Skydive.ConversationMode &&
+            skydive.ConversationLanguagePicker.Visibility != System.Windows.Visibility.Visible,
+            "Turning off Conversation UI cleanly restores command mode");
+
         // Verify Skydive settings category inside Settings hosts Google/Gmail setup and Voice & automation
         Click(panel.TabSettings);
         var skydiveSettings = panel.SkydiveSettingsView;

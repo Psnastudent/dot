@@ -32,9 +32,17 @@ public partial class SkydiveHud : Window
 
     internal void AllowClose() => allowClose = true;
 
-    internal void UpdateStatus(SkydiveState state, string detail)
+    internal static (string Title, string Subtitle) FormatStatus(SkydiveState state, string detail)
     {
-        HudTitle.Text = state switch
+        if (state == SkydiveState.Acting && !string.IsNullOrWhiteSpace(detail) &&
+            detail.StartsWith("Step ", StringComparison.Ordinal))
+        {
+            int colon = detail.IndexOf(':');
+            if (colon > 5 && colon + 1 < detail.Length)
+                return (detail[..colon].Trim(), detail[(colon + 1)..].Trim());
+        }
+
+        string title = state switch
         {
             SkydiveState.Listening => "Skydive Listening…",
             SkydiveState.Transcribing => "Understanding…",
@@ -45,7 +53,13 @@ public partial class SkydiveHud : Window
             SkydiveState.Dictating => "Dictation Mode",
             _ => "Skydive Ready"
         };
-        HudSub.Text = string.IsNullOrWhiteSpace(detail) ? "Ctrl+Alt+V to talk" : detail;
+        string sub = string.IsNullOrWhiteSpace(detail) ? "Ctrl+Alt+V to talk" : detail;
+        return (title, sub);
+    }
+
+    internal void UpdateStatus(SkydiveState state, string detail)
+    {
+        (HudTitle.Text, HudSub.Text) = FormatStatus(state, detail);
         StateDot.Fill = state switch
         {
             SkydiveState.Listening or SkydiveState.Dictating => new SolidColorBrush(Color.FromRgb(33, 150, 108)),

@@ -148,9 +148,14 @@ public partial class SkydiveView : UserControl, IDisposable
             PendingApproveButton.Tag = action;
             ChoiceList.Children.Clear();
             bool choosing = action?.Choices != null;
-            PendingTitle.Text = choosing ? "Choose a contact" : "Confirm before sending";
+            bool closing = ActionPolicy.IsCloseConfirmation(action);
+            PendingTitle.Text = choosing ? "Choose a contact"
+                : closing ? "Confirm before closing"
+                : "Confirm before sending";
             PendingApproveButton.Visibility = choosing ? Visibility.Collapsed : Visibility.Visible;
-            PendingApproveButton.Content = action is { Intent: SkydiveIntent.EmailSend, Sender: "" } ? "Approve & Open Gmail" : "Approve & Send";
+            PendingApproveButton.Content = action is { Intent: SkydiveIntent.EmailSend, Sender: "" } ? "Approve & Open Gmail"
+                : closing ? "Approve & Close"
+                : "Approve & Send";
             if (action?.Choices is { } choices)
             {
                 for (int i = 0; i < choices.Count; i++)
@@ -176,8 +181,23 @@ public partial class SkydiveView : UserControl, IDisposable
         initializing = true;
         WhisperModelPicker.ItemsSource = WhisperSpeechEngine.SupportedModels;
         WhisperModelPicker.SelectedValue = WhisperSpeechEngine.FindOption(prefs.Skydive.WhisperModelName).FileName;
+        if (!Enum.TryParse(prefs.Skydive.ConversationLanguageName, out ConversationLanguage initialLang))
+            initialLang = ConversationLanguage.Auto;
+        foreach (ComboBoxItem item in ConversationLanguagePicker.Items)
+        {
+            if (string.Equals(item.Tag as string, initialLang.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                ConversationLanguagePicker.SelectedItem = item;
+                break;
+            }
+        }
+        if (ConversationLanguagePicker.SelectedIndex < 0) ConversationLanguagePicker.SelectedIndex = 0;
+        ConversationModeCheck.IsChecked = prefs.Skydive.ConversationMode;
+        ConversationLanguagePicker.Visibility = prefs.Skydive.ConversationMode ? Visibility.Visible : Visibility.Collapsed;
+        orchestrator.SetConversation(prefs.Skydive.ConversationMode, initialLang);
 
         initializing = false;
+        UpdateCommandHint();
         RefreshVoiceGate();
         RefreshModelStatus();
         RefreshContacts();
@@ -198,6 +218,11 @@ public partial class SkydiveView : UserControl, IDisposable
     {
         if (disposed || watch == null || orchestrator == null) return;
         if (watch.IsWatching) { watch.Pause(); return; }
+        if (orchestrator.ConversationMode)
+        {
+            StatusLine.Text = "Turn off Conversation mode before starting Watch.";
+            return;
+        }
         if (orchestrator.IsBusy || orchestrator.InDictationMode || orchestrator.PendingAction != null)
         {
             StatusLine.Text = "Finish or stop the current command before starting Watch.";
@@ -222,12 +247,55 @@ public partial class SkydiveView : UserControl, IDisposable
         WatchToggle.Content = watch.IsWatching ? "Pause" : watch.IsPaused ? "Resume" : "Watch window";
         WatchStop.Visibility = watch.IsWatching || watch.IsPaused ? Visibility.Visible : Visibility.Collapsed;
         WatchStatus.Text = watch.Status.Length == 0 ? "Watch off · local only" : watch.Status;
-        CommandHint.Text = watch.IsWatching ? "Ask about the active window…" : "Try “open Chrome”";
         var session = watch.SessionToken;
         orchestrator.AskWatchedWindow = watch.IsWatching || watch.IsPaused
             ? (question, ct) => Dispatcher.CheckAccess() ? AskWindowAsync(question, session, ct)
                 : Dispatcher.InvokeAsync(() => AskWindowAsync(question, session, ct)).Task.Unwrap()
             : null;
+        UpdateCommandHint();
+    }
+
+    private void UpdateCommandHint()
+    {
+        if (CommandHint == null) return;
+        CommandHint.Text = watch?.IsWatching == true ? "Ask about the active window…"
+            : orchestrator?.ConversationMode == true ? "Chat locally in English, Tamil, or Tanglish…"
+            : "Try “open Chrome”";
+    }
+
+    private void ConversationOptionChanged(object sender, RoutedEventArgs e)
+    {
+        if (initializing || orchestrator == null || prefs == null || disposed) return;
+        bool wantChat = ConversationModeCheck.IsChecked == true;
+        var selectedTag = (ConversationLanguagePicker.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (!Enum.TryParse(selectedTag, out ConversationLanguage lang))
+            lang = ConversationLanguage.Auto;
+
+        if (!orchestrator.SetConversation(wantChat, lang))
+        {
+            initializing = true;
+            ConversationModeCheck.IsChecked = orchestrator.ConversationMode;
+            foreach (ComboBoxItem item in ConversationLanguagePicker.Items)
+            {
+                if (string.Equals(item.Tag as string, orchestrator.ReplyLanguage.ToString(), StringComparison.OrdinalIgnoreCase))
+                {
+                    ConversationLanguagePicker.SelectedItem = item;
+                    break;
+                }
+            }
+            initializing = false;
+            StatusLine.Text = "Finish or stop the current task before switching conversation mode.";
+            return;
+        }
+
+        prefs.Skydive.ConversationMode = wantChat;
+        prefs.Skydive.ConversationLanguageName = lang.ToString();
+        savePrefs();
+        ConversationLanguagePicker.Visibility = wantChat ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCommandHint();
+        StatusLine.Text = wantChat
+            ? "Conversation mode on (local chat only; desktop actions paused)."
+            : "Try Test voice to see what I hear. No commands will run.";
     }
 
     private async Task AskWindowAsync(string question, CancellationToken session, CancellationToken ct)
@@ -398,7 +466,11 @@ public partial class SkydiveView : UserControl, IDisposable
 
     private void CancelPendingClicked(object sender, RoutedEventArgs e) => orchestrator?.CancelPending();
 
-    private void ClearLogClicked(object sender, RoutedEventArgs e) => TranscriptBox.Clear();
+    private void ClearLogClicked(object sender, RoutedEventArgs e)
+    {
+        if (orchestrator?.ConversationMode == true) orchestrator.ResetConversation();
+        TranscriptBox.Clear();
+    }
 
     private async void DownloadWhisperClicked(object sender, RoutedEventArgs e)
     {

@@ -151,6 +151,7 @@ internal static class InputDriver
     internal static void EnsureSafeTarget(nint hwnd)
     {
         if (hwnd == 0) return;
+        using var _ = new Dot.Capture.ScreenPicker.PhysicalPixels();
         GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == (uint)Environment.ProcessId) return;
 
@@ -309,6 +310,7 @@ internal static class InputDriver
 
     internal static bool IsPointOnDotWindow(int x, int y)
     {
+        using var _ = new Dot.Capture.ScreenPicker.PhysicalPixels();
         nint hit = WindowFromPoint(new Point(x, y));
         if (hit == 0) return false;
         GetWindowThreadProcessId(hit, out uint hitPid);
@@ -317,6 +319,7 @@ internal static class InputDriver
 
     internal static void ClickAt(int x, int y, nint expectedWindow = 0, bool doubleClick = false, bool rightClick = false)
     {
+        using var _ = new Dot.Capture.ScreenPicker.PhysicalPixels();
         if (expectedWindow != 0)
             FocusAndVerifyExternalWindow(expectedWindow);
 

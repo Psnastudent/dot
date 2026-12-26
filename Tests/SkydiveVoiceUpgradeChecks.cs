@@ -183,6 +183,49 @@ internal static class SkydiveVoiceUpgradeChecks
               !WhisperSpeechEngine.IsEnglishOnlyModel("ggml-base-q5_1.bin"),
             "detect multilingual vs English-only Whisper model");
 
+        // 7. Mixed-DPI negative-origin coordinate mapping, snapshot freshness, multi-step parsing & planner intents
+        var mapped = OverlayWindow.MapTargetToCanvas(
+            new Rectangle(-1360, 300, 150, 45),
+            new Rectangle(-2560, 0, 2560, 1440),
+            dpiScaleX: 1.5, dpiScaleY: 1.5);
+        Check(Math.Abs(mapped.X - 800.0) < 0.01 && Math.Abs(mapped.Y - 200.0) < 0.01 &&
+              Math.Abs(mapped.Width - 100.0) < 0.01 && Math.Abs(mapped.Height - 30.0) < 0.01,
+            "mixed-DPI negative monitor origin maps cleanly to canvas DIUs");
+
+        var freshSnap = new ScreenSnapshot(1, "Notepad", "Untitled", false, new Rectangle(0, 0, 800, 600), [], "", [], DateTimeOffset.UtcNow);
+        var staleSnap = freshSnap with { CapturedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3) };
+        Check(UiInspector.IsFresh(freshSnap) && !UiInspector.IsFresh(staleSnap), "screen snapshot freshness rejects >1.5s frames");
+
+        var multi = SkydiveParser.TryParseMultiStep("open Notepad, write Leave Letter and save it", false, false);
+        Check(multi is { Count: 3 } &&
+              multi[0] is { Intent: SkydiveIntent.OpenApp, Target: "Notepad" } &&
+              multi[1] is { Intent: SkydiveIntent.TypeText, Text: "Leave Letter" } &&
+              multi[2] is { Intent: SkydiveIntent.KeyAction, Target: "save" },
+            "multi-step deterministic parsing for Open Notepad, write text, and save");
+        Check(SkydiveParser.TryParseMultiStep("message Sam saying hi and see you soon", false, false) == null,
+            "outbound WhatsApp message keeps 'and' inside message body");
+        Check(SkydiveParser.TryParseMultiStep("play Kanamma and Munbe Vaa", false, false) == null,
+            "song phrase keeps 'and' inside title");
+
+        Check(SkydivePlanner.ParseModelJson("""{"intent":"media_next"}""") is { Intent: SkydiveIntent.KeyAction, Target: "media_next" },
+            "planner parses media_next");
+        Check(SkydivePlanner.ParseModelJson("""{"intent":"volume_down"}""") is { Intent: SkydiveIntent.KeyAction, Target: "volume_down" },
+            "planner parses volume_down");
+        Check(SkydivePlanner.ParseModelJson("""{"intent":"switch_profile","text":"Santhosh"}""") is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome", Text: "Santhosh" },
+            "planner parses Chrome profile switch");
+        Check(SkydivePlanner.ParseModelJson("""{"intent":"play_spotify","text":"Kanamma"}""") is { Intent: SkydiveIntent.PlaySpotify, Text: "Kanamma" },
+            "planner parses Spotify play intent");
+        Check(SkydivePlanner.ParseModelJson("""{"intent":"key_action","target":"format_c"}""") == null,
+            "planner rejects unapproved key targets");
+
+        var plannedSteps = SkydivePlanner.ParseModelSteps("""{"steps":[{"intent":"open_app","target":"Notepad"},{"intent":"type_text","text":"Hi"},{"intent":"key_action","target":"save"}]}""");
+        Check(plannedSteps is { Count: 3 } &&
+              plannedSteps[0] is { Intent: SkydiveIntent.OpenApp, Target: "Notepad" } &&
+              plannedSteps[2] is { Intent: SkydiveIntent.KeyAction, Target: "save" },
+            "planner parses bounded multi-step plan");
+        Check(SkydivePlanner.ParseModelSteps("""{"steps":[{"intent":"chat","reply":"1"},{"intent":"chat","reply":"2"},{"intent":"chat","reply":"3"},{"intent":"chat","reply":"4"},{"intent":"chat","reply":"5"},{"intent":"chat","reply":"6"}]}""") == null,
+            "planner rejects multi-step plans above MaxSteps");
+
         Console.WriteLine("PASS Skydive Tamil slang, phonetic matching, VAD speech normalization, and model options");
     }
 }

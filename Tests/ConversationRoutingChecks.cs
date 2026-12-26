@@ -96,6 +96,46 @@ internal static class ConversationRoutingChecks
         model.Reply = "A new conversation";
         Hear("Where do robins nest?");
         Check(model.Turns.Last().Length == 1, "clear starts with empty history");
+
+        // Cancelling only the current turn cancels the delayed request and discards its late reply,
+        // while retaining the existing conversation history for follow-up questions.
+        model.ResetGate("Late reply from interrupted turn", delay: true);
+        var interruptedTurn = engine.SimulateUtteranceAsync("What do they eat?");
+        try
+        {
+            Finish(model.Started.Task);
+            engine.CancelCurrentTurn();
+            model.Release.TrySetResult();
+            Finish(interruptedTurn);
+            Check(model.Cancelled && !replies.Contains("Late reply from interrupted turn") && engine.ConversationMode,
+                "CancelCurrentTurn discards late reply");
+        }
+        finally { model.Release.TrySetResult(); }
+        model.Reply = "Insects and berries";
+        Hear("Tell me more.");
+        Check(model.Turns.Last().Contains("Where do robins nest?"), "CancelCurrentTurn preserves prior conversation turns");
+
+        // A new typed command interrupts an active prior typed request cleanly.
+        model.ResetGate("Stale first typed answer", delay: true);
+        var slowFirst = engine.RunTypedCommandAsync("First slow question");
+        try
+        {
+            Finish(model.Started.Task);
+            model.Reply = "Fresh typed answer";
+            var freshSecond = engine.RunTypedCommandAsync("Second immediate question");
+            model.Release.TrySetResult();
+            Finish(Task.WhenAll(slowFirst, freshSecond));
+            Check(model.Cancelled && !replies.Contains("Stale first typed answer") && replies.Last() == "Fresh typed answer",
+                "new typed turn supersedes earlier turn without late status");
+        }
+        finally { model.Release.TrySetResult(); }
+
+        // StopAll clears AskWatchedWindow synchronously even before dispatcher listeners run.
+        engine.AskWatchedWindow = (_, _) => Task.CompletedTask;
+        engine.StopAll();
+        Check(engine.AskWatchedWindow == null, "StopAll clears AskWatchedWindow synchronously");
+        Hear("Where do robins nest?");
+
         Hear("stop listening");
         Check(engine.ConversationMode && replies.Last() == model.Reply, "English stop stays in conversation");
         Check(engine.SetConversation(false, ConversationLanguage.Auto), "return to commands");
@@ -115,10 +155,19 @@ internal static class ConversationRoutingChecks
     private sealed class FakeModel : HttpMessageHandler
     {
         internal readonly List<string[]> Turns = [];
-        internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string Reply = "";
         internal bool Delay, Cancelled;
+
+        internal void ResetGate(string reply, bool delay)
+        {
+            Reply = reply;
+            Delay = delay;
+            Cancelled = false;
+            Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {

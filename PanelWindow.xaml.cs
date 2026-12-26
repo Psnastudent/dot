@@ -228,6 +228,14 @@ public partial class PanelWindow : Window, IDisposable
     {
         if (e.Key == Key.Escape)
         {
+            if (SkydiveView.Orchestrator.ConversationMode && !SkydiveView.IsScreenWatching &&
+                SkydiveView.Orchestrator.PendingAction == null &&
+                SkydiveView.Orchestrator.State is Skydive.SkydiveState.Thinking or Skydive.SkydiveState.Speaking)
+            {
+                SkydiveView.Orchestrator.CancelCurrentTurn();
+                e.Handled = true;
+                return;
+            }
             if (SkydiveView.IsScreenWatching || SkydiveView.Orchestrator.IsBusy || SkydiveView.Orchestrator.PendingAction != null)
             {
                 SkydiveView.Orchestrator.StopAll();

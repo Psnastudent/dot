@@ -216,9 +216,28 @@ internal static class ScreenPicker
         return result.OrderBy(r => r.Left).ThenBy(r => r.Top).ToArray();
     }
 
+    internal static Drawing.Rectangle MonitorBoundsForPoint(int x, int y)
+    {
+        using var _ = new PhysicalPixels();
+        var screens = Monitors();
+        return MatchMonitor(new Drawing.Rectangle(x, y, 1, 1), screens);
+    }
+
+    internal static void PositionOverlayNoActivate(nint handle, Drawing.Rectangle area)
+    {
+        using var _ = new PhysicalPixels();
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            if (!SetWindowPos(handle, -1, area.X, area.Y, area.Width, area.Height, 0x0010 /* SWP_NOACTIVATE */) ||
+                !GetWindowRect(handle, out var actual))
+                return;
+            if (actual.Bounds == area) return;
+        }
+    }
+
     // System DPI can differ from either display. The selection, HWND and GDI copy all
     // use physical virtual-desktop coordinates, including negative monitor origins.
-    private sealed class PhysicalPixels : IDisposable
+    internal sealed class PhysicalPixels : IDisposable
     {
         private readonly nint previous;
         public PhysicalPixels()

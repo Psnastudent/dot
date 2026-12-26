@@ -69,6 +69,21 @@
               <ProgressBar x:Name="WhisperProgress" Height="5" Margin="0,6,0,0" Minimum="0" Maximum="1" Visibility="Collapsed" Foreground="{StaticResource Violet}"/>
             </StackPanel>
           </Border>
+
+          <Border Background="White" CornerRadius="10" Padding="9,7" Margin="0,7,0,0">
+            <DockPanel>
+              <ComboBox x:Name="ConversationLanguagePicker" DockPanel.Dock="Right" Width="106" Margin="8,0,0,0"
+                        SelectionChanged="ConversationOptionChanged" Visibility="Collapsed"
+                        AutomationProperties.Name="Conversation language">
+                <ComboBoxItem Content="Auto" Tag="Auto"/>
+                <ComboBoxItem Content="Tamil" Tag="Tamil"/>
+                <ComboBoxItem Content="Tanglish" Tag="Tanglish"/>
+                <ComboBoxItem Content="English" Tag="English"/>
+              </ComboBox>
+              <CheckBox x:Name="ConversationModeCheck" Content="Conversation mode (local Tamil &amp; English chat)"
+                        Click="ConversationOptionChanged" VerticalAlignment="Center"/>
+            </DockPanel>
+          </Border>
         </StackPanel>
       </Border>
 

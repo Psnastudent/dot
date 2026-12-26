@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 namespace Dot.Skydive;
@@ -192,6 +194,67 @@ internal static class SkydiveParser
         return null;
     }
 
+    internal static IReadOnlyList<SkydiveAction>? TryParseMultiStep(string utterance, bool dictationMode, bool expectingConfirm)
+    {
+        if (dictationMode || expectingConfirm || string.IsNullOrWhiteSpace(utterance)) return null;
+        string normalized = SkydivePhonetics.NormalizeTranscript(utterance);
+        string clean = StripPrefix(normalized).Trim();
+        if (clean.Length == 0) return null;
+
+        // Preserve single outbound messaging, search, AI, or screen-explanation sentences whole.
+        if (TryParseWhatsApp(clean, clean.ToLowerInvariant(), out _) ||
+            TryParseEmail(clean, out _) ||
+            TryParseAiBridge(clean, out _) ||
+            Regex.IsMatch(clean, @"^(?:search\s+(?:google\s+)?for|google(?:\s+search)?|look up|what(?:'s| is) on (?:my |the )?screen|read (?:my |the )?screen|explain)\b", Opt))
+            return null;
+
+        if (!clean.Contains(',') && !clean.Contains(';') &&
+            !Regex.IsMatch(clean, @"\s+(?:and\s+then|then|and)\s+", Opt))
+            return null;
+
+        var rough = Regex.Split(clean, @"\s*(?:;\s*|,\s*(?:and\s+then|then|and)\s+|,\s*|\band\s+then\b|\bthen\b)\s*", Opt)
+            .Select(s => s.Trim())
+            .Where(s => s.Length > 0)
+            .ToList();
+
+        var clauses = new List<string>(rough.Count + 2);
+        const string verbLead = @"^(?:open|launch|start|close|quit|exit|switch|go\s+to|focus|click|double\s+click|right\s+click|tap|press|type|write|dictate|scroll|play|pause|resume|next|previous|prev|skip|mute|volume|save|copy|paste|cut|undo|select\s+all|enter|tab|escape|backspace|login|log\s+in|sign\s+in)\b";
+        foreach (string part in rough)
+        {
+            var segments = new List<string> { part };
+            int scan = 0;
+            while (scan < segments[^1].Length)
+            {
+                string tail = segments[^1];
+                var m = Regex.Match(tail[scan..], @"\s+and\s+(?=" + verbLead[1..] + ")", Opt);
+                if (!m.Success) break;
+                int splitAt = scan + m.Index;
+                string left = tail[..splitAt].Trim();
+                string right = tail[(splitAt + m.Length)..].Trim();
+                if (left.Length == 0 || right.Length == 0 || Parse(left, false, false) == null)
+                {
+                    scan = splitAt + m.Length;
+                    continue;
+                }
+                segments[^1] = left;
+                segments.Add(right);
+                scan = 0;
+            }
+            clauses.AddRange(segments);
+        }
+
+        if (clauses.Count < 2) return null;
+        var steps = new List<SkydiveAction>(clauses.Count);
+        foreach (string clause in clauses)
+        {
+            var parsed = Parse(clause, false, false);
+            if (parsed == null || parsed.Intent is SkydiveIntent.None or SkydiveIntent.ChatAnswer)
+                return null;
+            steps.Add(parsed);
+        }
+        return steps;
+    }
+
     private static string StripPrefix(string input)
     {
         return Regex.Replace(input,
@@ -215,8 +278,9 @@ internal static class SkydiveParser
             "copy" or "copy that" => "copy",
             "paste" or "paste it" => "paste",
             "cut" => "cut",
-            "undo" or "undo that" => "undo",
-            "save" or "save file" => "save",
+            "cut it" => "cut",
+            "undo" or "undo that" or "undo it" => "undo",
+            "save" or "save file" or "save it" => "save",
             "new tab" or "open new tab" => "new_tab",
             "close tab" or "close this tab" or "close that tab" or "close the tab" => "close_tab",
             "close window" or "close this window" or "close that window" or "close the window" => "close_window",

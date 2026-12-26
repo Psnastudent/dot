@@ -39,22 +39,36 @@ public partial class OverlayWindow : Window
     private bool allowClose;
     internal void AllowClose() => allowClose = true;
 
+    internal static (double X, double Y, double Width, double Height) MapTargetToCanvas(
+        Rectangle targetPhysical, Rectangle monitorPhysical, double dpiScaleX, double dpiScaleY)
+    {
+        double sx = dpiScaleX > 0 ? dpiScaleX : 1.0;
+        double sy = dpiScaleY > 0 ? dpiScaleY : 1.0;
+        double x = (targetPhysical.X - monitorPhysical.X) / sx;
+        double y = (targetPhysical.Y - monitorPhysical.Y) / sy;
+        double w = Math.Max(18, targetPhysical.Width / sx);
+        double h = Math.Max(18, targetPhysical.Height / sy);
+        return (x, y, w, h);
+    }
+
     internal void ShowTarget(Rectangle screenBounds, string label)
     {
         if (closed || screenBounds.Width <= 0 || screenBounds.Height <= 0) return;
 
-        Left = SystemParameters.VirtualScreenLeft;
-        Top = SystemParameters.VirtualScreenTop;
-        Width = SystemParameters.VirtualScreenWidth;
-        Height = SystemParameters.VirtualScreenHeight;
+        int centerX = screenBounds.X + screenBounds.Width / 2;
+        int centerY = screenBounds.Y + screenBounds.Height / 2;
+        Rectangle monitorPx;
+        try { monitorPx = Dot.Capture.ScreenPicker.MonitorBoundsForPoint(centerX, centerY); }
+        catch { monitorPx = screenBounds; }
+
         Show();
         MakeClickThrough();
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != 0 && monitorPx.Width > 0 && monitorPx.Height > 0)
+            Dot.Capture.ScreenPicker.PositionOverlayNoActivate(hwnd, monitorPx);
 
         var dpi = VisualTreeHelper.GetDpi(this);
-        double x = (screenBounds.X - Left * dpi.DpiScaleX) / dpi.DpiScaleX;
-        double y = (screenBounds.Y - Top * dpi.DpiScaleY) / dpi.DpiScaleY;
-        double w = Math.Max(18, screenBounds.Width / dpi.DpiScaleX);
-        double h = Math.Max(18, screenBounds.Height / dpi.DpiScaleY);
+        var (x, y, w, h) = MapTargetToCanvas(screenBounds, monitorPx, dpi.DpiScaleX, dpi.DpiScaleY);
 
         Canvas.SetLeft(Ring, x - 3);
         Canvas.SetTop(Ring, y - 3);
@@ -66,7 +80,7 @@ public partial class OverlayWindow : Window
         {
             TagText.Text = label.Length > 36 ? label[..36] + "…" : label;
             Canvas.SetLeft(TagBox, Math.Max(4, x));
-            Canvas.SetTop(TagBox, Math.Max(4, y - 28));
+            Canvas.SetTop(TagBox, y >= 32 ? y - 28 : Math.Max(4, y + h + 6));
             TagBox.Visibility = Visibility.Visible;
         }
         else
