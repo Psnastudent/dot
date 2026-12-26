@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md) · [Watch the 84-second demo](https://github.com/Psnastudent/dot/blob/main/docs/media/dot-walkthrough.mp4) · [Captions](media/dot-walkthrough.vtt)
 
-[Install](#install-and-build) · [Privacy](#private-window) · [Local chat](#chat-and-routines) · [Screen questions](#screen-questions) · [Providers](#online-chat-in-the-composer) · [Memory](#memory-and-activity) · [Voice](#hey-dot) · [Skydive](#skydive-voice-automation) · [Google](#gmail-and-google-calendar) · [Files](#file-organization)
+[Install](#install-and-build) · [Privacy](#private-window) · [Local chat](#chat-and-routines) · [Screen questions](#screen-questions) · [Virtual browser](#online-chat-in-the-composer) · [Memory](#memory-and-activity) · [Voice](#hey-dot) · [Skydive](#skydive-voice-automation) · [Google](#gmail-and-google-calendar)
 
 ## Install and build
 
@@ -43,7 +43,7 @@ Click **+** for a new chat. Try “Help me plan my day”, “Remind me to stret
 
 Approved desktop actions use an allowlist. Examples include Notepad, Calculator, File Explorer, Paint, Word, Excel, PowerPoint, VS Code and VLC when installed in their supported locations. Only supported main windows can be minimized, maximized or restored. Dot does not run arbitrary shell commands. Changes in external apps can be visible to meeting participants.
 
-Choose **Settings → Local AI** to change your installed model or preferred online provider. For a private question, check that **Local** is selected in Chat.
+Choose **Settings → Local AI** to change your installed Ollama model. For a private question, check that **Local** is selected in Chat.
 
 ## Screen questions
 
@@ -73,16 +73,16 @@ Windows OCR runs first. When text is missing or insufficient for a visual questi
 
 ## Online chat in the composer
 
-Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Select **ChatGPT**, **Gemini** or **Claude** to open Dot’s isolated **Virtual browser** for that provider right inside Dot’s panel. (For API key chats with explicit review before sending, use the **Online** tab.)
+Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Select **ChatGPT**, **Gemini** or **Claude** to open Dot’s isolated **Virtual browser** for that provider right inside Dot’s panel.
 
-| Chat option | Virtual browser home | API key setup (Online tab) |
-| --- | --- | --- |
-| ChatGPT | [ChatGPT](https://chatgpt.com/) | [OpenAI API keys](https://platform.openai.com/api-keys) |
-| Gemini | [Gemini](https://gemini.google.com/) | [Google AI Studio keys](https://aistudio.google.com/apikey) |
-| Claude | [Claude](https://claude.ai/) | [Anthropic Console keys](https://console.anthropic.com/settings/keys) |
+| Chat option | Virtual browser home |
+| --- | --- |
+| ChatGPT | [ChatGPT](https://chatgpt.com/) |
+| Gemini | [Gemini](https://gemini.google.com/) |
+| Claude | [Claude](https://claude.ai/) |
 
 1. Choose **ChatGPT**, **Gemini** or **Claude**. Check the host above the embedded page and enter credentials only on the provider’s own login page. Use **Wide** for extra room. The virtual browser uses Microsoft Edge WebView2 and stores its profile in the Windows user’s data folder under `D:\wt\Dot\out\data`. Choose **Account → Clear browser logins** to clear the web data for all three providers after confirmation.
-2. Some services restrict embedded login. **Account → System browser** opens a separate browser session that can appear in a screen share. Signing in there leaves Dot’s browser session unchanged. You can also use your own API key in **Online**. Provider fees may apply.
+2. Some services restrict embedded login. **Account → System browser** opens a separate browser session that can appear in a screen share. Signing in there leaves Dot’s browser session unchanged.
 3. To return to Dot’s local assistant, select **Local** at the bottom. Changing providers closes the current page and discards pending screenshot reviews. Finish any unsent website drafts first.
 
 ### Send or review a screenshot
@@ -101,21 +101,17 @@ Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Se
 
 **Try a safe preview** with a text editor showing “Example error 404”. Ask “What does this mean?” and cancel at the preview. Check that you can still attach a screenshot after signing out. If sign-in fails, check that the Google Desktop client is available and the primary address matches the account you chose.
 
-### The Online tab
-
-The separate **Online** tab supports text only. Choose **OpenAI**, **Gemini** or **Claude**, then **API key**. Enter a key and model ID. Choose **Save in Windows Credential Manager** if you want to reuse the key, then **Use key**. Review each message before sending. Each request stands alone and leaves out local chat, files and memory. Leaving the tab clears unsaved keys and conversation text.
-
 ## Memory and activity
 
-Type **Remember that my project is Acorn**, then select **Save fact**. You can also enter a fact directly in **Tools → Memory**. Search, edit and delete from that page. Dot prompts before replacing or deleting saved content. Starting a new chat clears conversation context and preserves saved facts. Deleting a fact does not erase earlier visible replies, so start a new chat if needed.
+Type **Remember that my project is Acorn**, then select **Save fact**. Ask **Show my memories** or **What do you remember?** in local **Chat** to list saved facts, or ask naturally (such as **What is my project?**) for local recall. Starting a new chat clears conversation context and preserves saved facts.
 
-Only explicitly saved facts enter the memory database. Dot filters common credentials, banking language and long digit strings. A filter cannot recognize every disguised secret. Never enter passwords, one-time codes or banking data. Local chat can use relevant facts. Online prompts, Gmail drafts, attachments, web content and routine results are separate. Memory is stored in `dot.sqlite` on D: with Windows user encryption for each fact. SQLite searches decrypted text in memory. **Tools → Action log** lists action types and times. It omits chat text, file contents, account names, audio and screen contents. The separate routine history retains the last 20 results.
+Only explicitly saved facts enter the memory database. Dot filters common credentials, banking language and long digit strings. A filter cannot recognize every disguised secret. Never enter passwords, one-time codes or banking data. Gmail drafts, attachments, web content and routine results stay separate. Memory is stored in `dot.sqlite` on D: with Windows user encryption for each fact. SQLite searches decrypted text in memory, and local activity records omit chat text, file contents, account names, audio and screen contents. The separate routine history retains the last 20 results under **Routines → Activity**.
 
-**Check memory after a restart** by saving the example. Quit Dot and reopen it. Ask **What is my project?** Look up Acorn in Tools, change it, repeat the question, then delete the test fact.
+**Check memory after a restart** by saving the example. Quit Dot and reopen it, then ask **What is my project?** or **Show my memories**.
 
 ## Hey Dot
 
-**Settings → Listen for “Hey Dot” offline** is off until you opt in. It uses the small English Vosk model in `D:\wt\Dot\models\vosk-model-small-en-us-0.15`. The microphone indicator on the orb means the detector is listening. The top microphone button mutes both recognition and speech. Hiding everything, locking the PC, entering Online, and enabling Google pause wake detection. Closing just chat leaves the orb available to hear the wake phrase.
+**Settings → Listen for “Hey Dot” offline** is off until you opt in. It uses the small English Vosk model in `D:\wt\Dot\models\vosk-model-small-en-us-0.15`. The microphone indicator on the orb means the detector is listening. The top microphone button mutes both recognition and speech. Hiding everything, locking the PC, opening ChatGPT/Gemini/Claude, and enabling Google pause wake detection. Closing just chat leaves the orb available to hear the wake phrase.
 
 **To check wake accuracy**, enable the switch and choose **Test 10 times**. Say “Hey Dot” once at the start of each six-second interval. The result shows the number of intervals with a detection, extra detections and CPU for the Dot process. Aim for 9 or 10. Increase sensitivity if it misses the phrase or reduce it for false triggers. Repeat in ordinary room noise without saying the phrase to check for false triggers.
 
@@ -129,7 +125,7 @@ Dot gives you extra time to finish the phrase and checks supported English audio
 
 With Google online off, open **Settings → Privacy and voice**. Enable **Allow local computer control**, **Open apps by voice** and **Enable microphone and voice**. The wake word is optional. Turning off computer control also resets the voice-launch switch.
 
-**To test an app launch**, open Chat, leave the text box empty and remove any attachments. Press **Ctrl + M**, wait for **Listening…**, then say **Open Chrome** or **Open Google Chrome**. A clear single-app command opens the installed app immediately. Dot passes no URL, file or arguments. The app you open may use the internet and can be visible in a screen share. Check **Tools → Action log** for the launch.
+**To test an app launch**, open Chat, leave the text box empty and remove any attachments. Press **Ctrl + M**, wait for **Listening…**, then say **Open Chrome** or **Open Google Chrome**. A clear single-app command opens the installed app immediately. Dot passes no URL, file or arguments. The app you open may use the internet and can be visible in a screen share.
 
 If the recognition score is low, check the app name and choose **Run now**. Typed requests still require review. Multi-step requests, scheduled commands and speech added to an existing draft stay in the text box. Disable **Open apps by voice** to review every launch.
 
@@ -137,7 +133,7 @@ If the recognition score is low, check the app name and choose **Run now**. Type
 
 Open **Skydive** and click **Test voice**. Wait for the listening indicator, then say “Open Chrome.” This checks one phrase locally, shows the transcript and interpretation, and stops. It never launches an app, sends a message, or reads your screen. **Talk** and **Ctrl + Alt + V** run real commands. Use **Stop** or **Esc** to cancel.
 
-Skydive defaults to the fast `ggml-base.en-q5_1.bin` Whisper model (`59 MB`) in `out\models` or `D:\wt\Dot\models` and lets you switch to **Tamil + English Multilingual (`ggml-base-q5_1.bin`, `57 MB`)** or **High Accuracy English (`ggml-small.en-q5_1.bin`, `190 MB`)** right in the Skydive card. Speech audio is high-pass filtered, room-noise gated, and gain-normalized before decoding, and both English and Tamil slang / Tanglish commands (`chrome open pannu`, `pattu podu`, `adutha pattu`, `niruthu`, `sound kora`, `Vidya ku whatsapp anuppu ...`, `santhosh profile open pannu`) plus phonetic profile/contact matching are supported offline. Windows Speech is the fallback. For questions about the active app, use [Watch window](#ask-skydive-about-a-window-locally).
+Skydive defaults to the fast `ggml-base.en-q5_1.bin` Whisper model (`59 MB`) in `out\models` or `D:\wt\Dot\models` and lets you switch to **Tamil + English Multilingual (`ggml-base-q5_1.bin`, `57 MB`)** or **High Accuracy English (`ggml-small.en-q5_1.bin`, `190 MB`)** right in the Skydive card. Speech audio is high-pass filtered, room-noise gated, and gain-normalized before decoding, and both English and Tamil slang / Tanglish commands (`chrome open pannu`, `pattu podu`, `adutha pattu`, `niruthu`, `sound kora`, `Vidya ku whatsapp anuppu ...`, `santhosh profile open pannu`) plus phonetic profile/contact matching are supported offline. Windows Speech is the fallback. Open **Settings → Skydive settings** for **Google Login & Gmail Setup** and **Voice & automation** (`Continuous conversation`, `Speak answers & confirmations aloud`, `Allow typing, clicking & app control`, `Voice focus`, `Spoken voice`, and `Speed`). For questions about the active app, use [Watch window](#ask-skydive-about-a-window-locally). For offline Tamil TTS replies, see [Offline Tamil replies](tamil-voice.md).
 
 ### Test each feature
 
@@ -166,10 +162,4 @@ With either choice, review the requested access in Dot and click **Approve** to 
 - **Allow creating Calendar events** uses the owned-calendar permission. Google grants the ability to edit and delete events as part of this scope. Dot only inserts events on the primary calendar. It interprets times in Asia/Kolkata and sends invitations to the guests shown for approval.
 - **Include read-only services** is optional and separate. It enables Gmail, Calendar, Drive metadata and Tasks reads. Try “Show my calendar” or “Search Gmail for invoices”. Google results are displayed as data. Google access pauses screen questions, chat attachments and desktop control.
 
-**To test delivery**, choose **Write email → To myself**, enter a harmless subject and message, then **Review email**. Check all details and click **Approve**. Verify delivery in Gmail. Choose **New event → Test event** and check the time and empty guest list before approving. Confirm the entry in Google Calendar. If a network error interrupts a submission, inspect Sent or Calendar before retrying.
-
-## File organization
-
-Enable **Settings → Allow local computer control**, turn off Google and remove any chat attachment. Open **Tools → Files**. Pick a separate folder on D: and preview the moves. Dot groups supported loose files by type, preserves filenames and skips existing destinations. Each batch lists up to 100 files. It never schedules automatic moves. Review and approve each batch. The undo history is saved with encrypted preferences. Use **Undo** to restore the latest batch first. Conflicts are skipped. Newly created category folders are removed on undo only if they are still the original empty folders.
-
-**To test Undo**, use a disposable folder on drive D with a PDF and a picture. Check that preview has no side effects. Approve, then use Undo and compare the folder with the original.
+**To test delivery**, choose **Write email → To myself**, enter a harmless subject and message, then **Review email**. Check all details and click **Approve**. Verify delivery in Gmail. Choose **New event → Test event** and check the time and empty guest list before approving. Confirm the entry in Google Calendar. If a network error interrupts a submission, inspect Sent or Calendar before retrying. For Skydive integrated Google/Gmail setup without interrupting local mode, configure **Settings → Skydive settings → Google Login & Gmail Setup**.

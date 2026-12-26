@@ -13,7 +13,6 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using Dot.Capture;
 using Dot.Core;
-using Dot.Online;
 using Graphics = System.Drawing;
 
 namespace Dot;
@@ -55,31 +54,6 @@ internal static class PrivacyChecks
         graphics.DrawString("Room: 738",font,Graphics.Brushes.Black,45,207);
         return new LocalAttachment("Screen selection", ScreenPicker.Encode(bitmap));
     }
-    sealed class FakeNetwork : HttpMessageHandler
-    {
-        public int Calls;
-        public string Body = "";
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            Calls++;
-            Body = await request.Content!.ReadAsStringAsync(ct);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("""{"output":[{"type":"message","content":[{"type":"output_text","text":"take a note from a remote reply"}]}]}""")
-            };
-        }
-    }
-    sealed class SlowNetwork : HttpMessageHandler
-    {
-        internal readonly TaskCompletionSource AllowExit = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            await AllowExit.Task.ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-    }
-
     internal static void SignIn(PanelWindow panel, Func<string> url, Action<string> snap)
     {
         Click(panel.TabSettings);
@@ -205,83 +179,23 @@ internal static class PrivacyChecks
         panel.GoogleEmail.Text = "named@example.test";
         Click(panel.EmailButton);
         Check(panel.GoogleStatus.Text.Contains("setup") && panel.GoogleSetup.IsVisible, "unconfigured email explains setup");
-        Click(panel.TabOnline);
-        Check(panel.GoogleEmail.Text == "" && !panel.GoogleEmail.IsEnabled, "leaving Google clears the email hint");
-        var page = panel.OnlineView;
-        var secrets = settings.Secrets as FakeSecretStore ?? throw new Exception("UI tests require isolated credentials.");
-        void RemoveSavedKey(bool approve, string method = "Forget")
-        {
-            bool prompted = false;
-            page.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
-            {
-                var dialog = Application.Current.Windows.OfType<PrivatePrompt>().Single(p => p.IsVisible);
-                prompted = dialog.Owner == panel && dialog.Title == "Remove API key";
-                dialog.DialogResult = approve;
-            }));
-            Call(page,method,page,new RoutedEventArgs());
-            Check(prompted, "key removal requires confirmation");
-        }
-        var network = new FakeNetwork();
-        page.Service.Dispose();
-        page.Service = new TextProvider(network);
-        Check(!panel.GoogleSwitch.IsChecked!.Value && page.IsVisible && panel.ModeText.Text == "Online", "online disables Google");
-        snap("Online");
-        Check(page.Draft.Text.Length == 0, "no chat transfer");
-        page.Secret.Password = "mock-key-for-unit-tests";
-        page.Remember.IsChecked = true;
-        Call(page,"Apply", page,new RoutedEventArgs());
-        Check(secrets.Values.Values.Single() == "mock-key-for-unit-tests" &&
-            !CredentialChecks.ClearMetadata(Path.Combine(folder,"preferences.dat")).Contains("mock-key"), "only key reference in preferences");
-        page.Draft.Text = "Explain a solar eclipse in one sentence.";
-        Click(page.ReviewButton);
-        Check(network.Calls == 0 && page.Pending?.Text == page.Draft.Text, "review without transmission");
-        snap("Confirm");
-        Call(page,"Back", page,new RoutedEventArgs());
-        Click(page.ConfirmButton);
-        Check(network.Calls == 0, "cancelled review cannot send");
-        Click(page.ReviewButton);
-        Click(page.ConfirmButton);
-        Pump(() => page.Draft.IsEnabled);
-        Check(network.Calls == 1 && network.Body.Contains("eclipse") && !network.Body.Contains("marker") && !network.Body.Contains("meeting"), "explicit online text only");
-        Check(settings.Notes.Count == 1,"provider output inert");
-        RemoveSavedKey(false);
-        Check(settings.ReadProviderKey("OpenAI") == "mock-key-for-unit-tests", "cancel forget preserves key");
-        page.Remember.IsChecked = false;
-        RemoveSavedKey(false, "Apply");
-        Check(settings.ReadProviderKey("OpenAI") == "mock-key-for-unit-tests", "cancel unchecking remember preserves key");
-        page.Initialize(settings, () => throw new IOException("Simulated save failure"));
-        RemoveSavedKey(true);
-        Check(settings.ReadProviderKey("OpenAI") == "mock-key-for-unit-tests" && page.Status.Text.Contains("Previous settings"), "key removal failure restores previous credential");
-        page.Initialize(settings, () => settings.Save(folder));
-        page.Service.Dispose();
-        var slow = new SlowNetwork();
-        page.Service = new TextProvider(slow);
-        page.Draft.Text = "Test disconnect";
-        Click(page.ReviewButton);
-        Click(page.ConfirmButton);
-        Click(panel.TabChat);
-        Check(page.IsSending && panel.ModeText.Text == "Disconnecting" && !panel.Share.IsVisible, "no control before provider cancellation");
-        slow.AllowExit.SetResult();
-        Pump(() => !page.IsSending);
-        Check(panel.Share.IsVisible && panel.ModeText.Text == "Local","access returns after cancellation");
-        Click(panel.TabOnline);
-        RemoveSavedKey(true);
-        Check(!Preferences.Load(folder,secrets).ProviderKeyIds.Any() && secrets.Values.Count == 0,"forget key");
-        var workflow = new ScheduleStore(folder).Jobs.Single(j=>j.Action == "workflow");
+        var workflow = new ScheduleStore(folder).Jobs.Single(j => j.Action == "workflow");
         if (workflow.Next > DateTime.Now) Thread.Sleep(workflow.Next - DateTime.Now + TimeSpan.FromMilliseconds(50));
-        Call(panel,"Tick",null,EventArgs.Empty);
-        Check(settings.Notes.Count == 1 && new ScheduleStore(folder).Jobs.Any(j => j.Id == workflow.Id), "workflow remains queued online");
+        Call(panel, "Tick", null, EventArgs.Empty);
+        Check(settings.Notes.Count == 1 && new ScheduleStore(folder).Jobs.Any(j => j.Id == workflow.Id), "workflow remains queued during Google session");
+        panel.GoogleSwitch.IsChecked = false;
+        Check(panel.GoogleEmail.Text == "" && !panel.GoogleEmail.IsEnabled, "leaving Google clears the email hint");
         Click(panel.TabChat);
-        Call(panel,"Tick",null,EventArgs.Empty);
+        Call(panel, "Tick", null, EventArgs.Empty);
         Check(settings.Notes.Count == 2 && !new ScheduleStore(folder).Jobs.Any(j => j.Id == workflow.Id), "resume locally once");
         Click(panel.Clear);
-        var file = Path.Combine(folder,"sample.md");
-        File.WriteAllText(file,"Synthetic note for testing.");
+        var file = Path.Combine(folder, "sample.md");
+        File.WriteAllText(file, "Synthetic note for testing.");
         var note = LocalAttachment.FromFile(file);
         Check(note.Text == File.ReadAllText(file), "local text");
-        Call(panel,"SetAttachment",note);
+        Call(panel, "SetAttachment", note);
         Click(panel.Detach);
-        Check(!panel.AttachmentCard.IsVisible && !page.IsVisible && panel.ModeText.Text == "Local","remove attachment");
+        Check(!panel.AttachmentCard.IsVisible && panel.ModeText.Text == "Local", "remove attachment");
         Click(panel.Clear);
     }
 }

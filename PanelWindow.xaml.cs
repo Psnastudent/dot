@@ -57,23 +57,21 @@ public partial class PanelWindow : Window, IDisposable
         WelcomeOrb.Children.Add(App.Art());
         VoiceOrb.Children.Add(App.Art());
         VoiceOrb.CacheMode = new BitmapCache(1.5);
-        OnlineView.Initialize(prefs, () => prefs.Save(directory));
-        SkydiveView.Initialize(prefs, ai, voice, google, SavePreferences, RefreshAccounts, Audit,
+        SkydiveSettingsView.Initialize(prefs, google, SavePreferences, RefreshAccounts, Audit,
+            () => login != null, () => SkydiveView?.StopScreenWatch());
+        SkydiveView.Initialize(prefs, ai, voice, google, SavePreferences, Audit,
             () => { bubble?.OpenPanel(); SelectTab(TabSkydive); },
+            () => { bubble?.OpenPanel(); SelectTab(TabSettings); SkydiveSettingsView.RevealGoogleSection(); },
             PauseWakeForSkydive,
             RefreshSensing,
-            () => login != null,
+            () => login != null || SkydiveSettingsView.IsGoogleBusy,
             () => { if (IsVisible) Collapse(); });
         SkydiveView.CanWatchScreen = () => LocalOnly && !sessionLocked && !picking && !disposed;
         ProviderView.Initialize(prefs, google, () => prefs.Save(directory), Audit,
             () => !disposed && !sessionLocked && !picking && login == null && googleRequests == 0 &&
-                !SkydiveView.IsGoogleBusy && !OnlineView.IsSending && WindowState != WindowState.Minimized,
+                !SkydiveSettingsView.IsGoogleBusy && WindowState != WindowState.Minimized,
             () => { if (!disposed) RefreshAccess(); }, RefreshAccounts, Path.Combine(directory, "web-browser"));
-        Preferred.ItemsSource = Dot.Online.OutboundText.Models.Keys;
-        Preferred.SelectedItem = prefs.PreferredProvider;
-        OnlineView.TransferChanged += () => { if (!disposed) Audit(OnlineView.IsSending ? "Online request started" : "Online request ended"); };
         Audit("Dot opened");
-        OnlineView.TransferChanged += () => { if (!disposed) RefreshAccess(); };
         AddSuggestion("\uE8FD", "Help me plan my day", "Help me plan my day. Ask me what I need to get done first.");
         AddSuggestion("\uE916", "Remind me to stretch in 20 minutes", "Remind me to stretch in 20 minutes");
         AddSuggestion("\uE787", "Start focus mode for 25 minutes", "Start focus mode for 25 minutes");
@@ -130,15 +128,7 @@ public partial class PanelWindow : Window, IDisposable
             SetProviderWide(false);
         }
         if (tab != TabSkydive) SkydiveView.StopScreenWatch();
-        if (tab == TabOnline)
-        {
-            if (Online) return;
-            CancelAccess();
-            SetGoogle(false);
-            OnlineView.Enter(prefs.PreferredProvider);
-        }
-        else if (Online) OnlineView.Leave();
-        foreach (var b in new[] {TabChat, TabSkydive, TabJobs, TabTools, TabOnline, TabSettings})
+        foreach (var b in new[] {TabChat, TabSkydive, TabJobs, TabSettings})
         {
             b.Background = b == tab ? Brushes.White : Brushes.Transparent;
             b.Foreground = Paint(b == tab ? "Violet" : "Secondary");
@@ -146,12 +136,10 @@ public partial class PanelWindow : Window, IDisposable
         AskHost.Visibility = Clear.Visibility = ChatView.Visibility = ShowIf(tab == TabChat);
         HighlightAssistant(AskLocal);
         SkydiveView.Visibility = ShowIf(tab == TabSkydive);
-        OnlineView.Visibility = ShowIf(tab == TabOnline);
         JobsView.Visibility = ShowIf(tab == TabJobs);
-        ToolsView.Visibility = ShowIf(tab == TabTools);
-        if (tab == TabSkydive) { SkydiveView.RefreshModelStatus(); SkydiveView.RefreshGoogleCard(); }
-        if (tab == TabTools) ShowMemory(this,new RoutedEventArgs());
+        if (tab == TabSkydive) SkydiveView.RefreshModelStatus();
         SettingsView.Visibility = ShowIf(tab == TabSettings);
+        if (tab == TabSettings) SkydiveSettingsView.RefreshGoogleCard();
         if (tab != TabSettings) VoiceTestResult.Text = "";
         if (tab != TabChat) ClearAlternateSpeech();
         if (tab != TabChat) { StopListening(); voice.Stop(); }
@@ -317,7 +305,7 @@ public partial class PanelWindow : Window, IDisposable
         if (!readable.Contains(prefs.Account)) prefs.Account = "*";
         AccountPicker.SelectedItem = prefs.Account == "*" ? AllAccounts : prefs.Account;
         updating = false;
-        SkydiveView?.RefreshGoogleCard();
+        SkydiveSettingsView?.RefreshGoogleCard();
     }
 
     void AccountChanged(object sender, SelectionChangedEventArgs e)
@@ -341,7 +329,7 @@ public partial class PanelWindow : Window, IDisposable
 
     void Import(object sender, RoutedEventArgs e)
     {
-        if (!GoogleActive || login != null || SkydiveView.IsGoogleBusy) return;
+        if (!GoogleActive || login != null || SkydiveSettingsView.IsGoogleBusy) return;
         var path = PrivatePicker.Choose(this, "Google Desktop OAuth client", [".json"]);
         if (path == null || !GoogleActive || login != null) return;
         try
@@ -371,7 +359,7 @@ public partial class PanelWindow : Window, IDisposable
 
     async Task BeginGoogleLogin(bool useEmail)
     {
-        if (login != null || SkydiveView.IsGoogleBusy || !GoogleActive || disposed) return;
+        if (login != null || SkydiveSettingsView.IsGoogleBusy || !GoogleActive || disposed) return;
         if (!google.IsConfigured)
         {
             GoogleStatus.Text = "Finish the one-time setup below before signing in.";
@@ -472,14 +460,6 @@ public partial class PanelWindow : Window, IDisposable
         SavePreferences();
     }
 
-    void PreferredChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (Preferred.SelectedItem is not string key || prefs.PreferredProvider == key) return;
-        prefs.PreferredProvider = key;
-        SavePreferences();
-        Audit("Changed online provider");
-    }
-
     void UpdateCaption()
     {
         if (busy != null || listening != null) return;
@@ -496,9 +476,9 @@ public partial class PanelWindow : Window, IDisposable
         trialTimer?.Stop();
         lifetime.Cancel();
         googleSession?.Dispose();
-        OnlineView.Dispose();
         ProviderView.Dispose();
         SkydiveView.Dispose();
+        SkydiveSettingsView.Dispose();
         DropAttachment();
         voice.Dispose();
         ai.Dispose();

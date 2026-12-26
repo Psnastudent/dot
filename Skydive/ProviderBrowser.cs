@@ -69,7 +69,7 @@ internal sealed class ProviderBrowser : IDisposable
         }
         catch (Exception)
         {
-            onStatus("Could not open " + provider + " in Dot. Try Reload or the Online tab.");
+            onStatus("Could not open " + provider + " in Dot. Try Reload or Account → System browser.");
         }
     }
 
@@ -165,7 +165,7 @@ internal sealed class ProviderBrowser : IDisposable
             if (!disposed && session == generation)
             {
                 ReleaseView();
-                onStatus("Virtual browser unavailable. Check WebView2 or use the Online tab.");
+                onStatus("Virtual browser unavailable. Check WebView2 or use Account → System browser.");
             }
             return false;
         }
@@ -243,7 +243,7 @@ internal sealed class ProviderBrowser : IDisposable
             CurrentUrl = e.IsSuccess ? core.Source ?? "" : "";
             onUrlChanged(core.Source ?? "");
             if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
-                onStatus("Could not reach provider (" + e.WebErrorStatus + "). Check your connection or use the Online tab.");
+                onStatus("Could not reach provider (" + e.WebErrorStatus + "). Check your connection or try Account → System browser.");
         };
         core.NewWindowRequested += async (_, e) =>
         {

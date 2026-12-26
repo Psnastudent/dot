@@ -80,7 +80,7 @@
                   <Button Name="Website" Click="BrowserClick" Style="{StaticResource DarkLink}" Margin="0,0,4,0"/>
                   <Button Name="ClearBrowser" Content="Clear browser logins" Click="ClearBrowserClick" Style="{StaticResource DarkLink}" Margin="4,0,0,0"/>
                 </UniformGrid>
-                <TextBlock Text="The system browser has a separate login and can appear in screen shares. For API keys, use the Online tab." Style="{StaticResource DarkLabel}"/>
+                <TextBlock Text="The system browser has a separate login and can appear in screen shares." Style="{StaticResource DarkLabel}"/>
               </StackPanel>
               <StackPanel Name="GooglePage" Visibility="Collapsed">
                 <TextBlock Style="{StaticResource DarkLabel}" Text="Verify Gmail once for this session to unlock Watch window across ChatGPT, Gemini, and Claude."/>

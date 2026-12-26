@@ -29,6 +29,14 @@ internal static class Program
                 PrivateCaptureProbe.Run();
                 return 0;
             }
+            if (args.FirstOrDefault(a => a.StartsWith("--walkthrough-panels=")) is string panelArg)
+            {
+                var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                app.InitializeComponent();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+                WalkthroughCapture.Run(panelArg["--walkthrough-panels=".Length..]);
+                return 0;
+            }
             CoreChecks.Run();
             Console.WriteLine("PASS schedule, persistence, time parser");
             WakeChecks.Run();
@@ -61,6 +69,8 @@ internal static class Program
             Console.WriteLine("PASS language commands and proposal validation");
             SkydiveChecks.Run();
             SkydiveVoiceUpgradeChecks.Run();
+            ConversationChecks.Run();
+            TamilVoiceChecks.Run();
             ReviewedImageChecks.Run();
             ComposerIdentityChecks.Run();
             SkydiveWatchChecks.Run();
@@ -186,15 +196,18 @@ internal static class Program
             Verify(!prefs.WakeWord,"no background microphone at startup");
             Click(panel.TabChat);
             Click(panel.Clear);
+            Verify(panel.FindName("TabTools") == null && panel.FindName("TabOnline") == null &&
+                panel.FindName("ToolsView") == null && panel.FindName("OnlineView") == null,
+                "Tools and Online pages removed");
             panel.Input.Text = "Remember that my project is Acorn";
             Click(panel.Send);
             Verify(panel.Messages.Children.OfType<WrapPanel>().Any(), "facts require review before saving");
             Click((Button)panel.Messages.Children.OfType<WrapPanel>().Last().Children[0]);
             Click(panel.Clear);
-            Click(panel.TabTools);
-            Snap("Memory");
-            FolderUiChecks.Run(panel,prefs,root.FullName,Snap);
-            Console.WriteLine("PASS organizer preview, approval and one-click exact restoration");
+            panel.Input.Text = "Show my memories";
+            Click(panel.Send);
+            Verify(panel.Messages.Children.OfType<Border>().Last().Child is TextBox mem && mem.Text.Contains("Acorn"), "list saved facts in chat");
+            Click(panel.Clear);
             Click(panel.TabChat);
             using (var restarted = new PanelWindow(root.FullName,Preferences.Load(root.FullName,prefs.Secrets)))
             {
@@ -211,7 +224,7 @@ internal static class Program
             PrivacyChecks.Run(panel, prefs, root.FullName, Snap);
             VoiceAppChecks.CheckPanel(panel, openedApps, prefs, root.FullName, Snap);
             Verify(signInUrl == "" && googleStub.Calls == 0, "no browser or Google requests without setup");
-            Console.WriteLine("PASS access gates, paused jobs, voice toggle, workflow confirmation, attachment isolation, online review");
+            Console.WriteLine("PASS access gates, paused jobs, voice toggle, workflow confirmation and attachment isolation");
             string clientPath = Path.Combine(root.FullName, "desktop.json");
             File.WriteAllText(clientPath, """{"installed":{"client_id":"gui.apps.googleusercontent.com","client_secret":"fixture"}}""");
             google.ImportClient(clientPath);

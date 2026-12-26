@@ -1,0 +1,29 @@
+name: Build Dot (.NET 10 Windows)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore .\Dot.csproj
+
+      - name: Build Release (-warnaserror)
+        run: dotnet build .\Dot.csproj -c Release --no-restore -warnaserror
+
+      - name: Publish clean Windows binary
+        run: dotnet publish .\Dot.csproj --no-restore -c Release -o .\publish-out -p:DebugType=None

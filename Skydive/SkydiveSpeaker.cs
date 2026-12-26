@@ -18,6 +18,7 @@ internal sealed class SkydiveSpeaker : IDisposable
     private readonly Func<string, string?, int, CancellationToken, Task>? customBackend;
     private readonly SemaphoreSlim speakGate = new(1, 1);
     private CancellationTokenSource? activeSpeak;
+    private int requestId;
     private bool speaking;
     private bool disposed;
 
@@ -30,6 +31,17 @@ internal sealed class SkydiveSpeaker : IDisposable
 
     internal event Action<bool>? SpeakingChanged;
     internal bool IsSpeaking => Volatile.Read(ref speaking);
+    internal static bool ContainsTamil(string text) => text.AsSpan().ContainsAnyInRange('\u0B80', '\u0BFF');
+    internal static bool TamilVoiceReady => PiperTamil.IsInstalled || WindowsTamilVoice() != null;
+
+    private static Windows.Media.SpeechSynthesis.VoiceInformation? WindowsTamilVoice()
+    {
+        try
+        {
+            return WinRtSynth.AllVoices.FirstOrDefault(v => v.Language.StartsWith("ta-", StringComparison.OrdinalIgnoreCase));
+        }
+        catch { return null; }
+    }
 
     internal static IReadOnlyList<string> InstalledVoices()
     {
@@ -86,7 +98,7 @@ internal sealed class SkydiveSpeaker : IDisposable
         string clean = CleanForSpeech(rawText);
         if (clean.Length == 0) return;
 
-        Stop();
+        int request = CancelPrevious();
         await speakGate.WaitAsync(ct).ConfigureAwait(false);
         CancellationTokenSource? session = null;
         try
@@ -94,6 +106,8 @@ internal sealed class SkydiveSpeaker : IDisposable
             ObjectDisposedException.ThrowIf(disposed, this);
             session = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Interlocked.Exchange(ref activeSpeak, session);
+            // Mute or Private may have been selected while the preceding reply stopped.
+            if (request != Volatile.Read(ref requestId) || (customBackend == null && WindowPrivacy.Enabled)) return;
             SetSpeaking(true);
 
             if (customBackend != null)
@@ -125,14 +139,18 @@ internal sealed class SkydiveSpeaker : IDisposable
         }
     }
 
-    internal void Stop()
+    internal void Stop() => CancelPrevious();
+
+    private int CancelPrevious()
     {
+        int request = Interlocked.Increment(ref requestId);
         var current = Volatile.Read(ref activeSpeak);
         if (current != null)
         {
             try { current.Cancel(); }
             catch (ObjectDisposedException) { /* already finished */ }
         }
+        return request;
     }
 
     private void SetSpeaking(bool value)
@@ -143,10 +161,32 @@ internal sealed class SkydiveSpeaker : IDisposable
 
     private static async Task SpeakNativeAsync(string text, string? voiceName, int rate, CancellationToken ct)
     {
+        bool tamil = ContainsTamil(text);
         try
         {
+            if (tamil)
+            {
+                using var pcm = await PiperTamil.SynthesizeAsync(text, rate, ct).ConfigureAwait(false);
+                if (pcm != null)
+                {
+                    try
+                    {
+                        using var wave = new RawSourceWaveStream(pcm, new WaveFormat(PiperTamil.SampleRate, 16, 1));
+                        await PlayAsync(wave, ct).ConfigureAwait(false);
+                    }
+                    finally { Array.Clear(pcm.GetBuffer()); }
+                    return;
+                }
+            }
+
             using var synth = new WinRtSynth();
-            if (!string.IsNullOrWhiteSpace(voiceName))
+            if (tamil)
+            {
+                var voice = WindowsTamilVoice();
+                if (voice == null) return;
+                synth.Voice = voice;
+            }
+            else if (!string.IsNullOrWhiteSpace(voiceName))
             {
                 var match = WinRtSynth.AllVoices.FirstOrDefault(v =>
                     v.DisplayName.Equals(voiceName, StringComparison.OrdinalIgnoreCase) ||
@@ -164,26 +204,13 @@ internal sealed class SkydiveSpeaker : IDisposable
             using var speechStream = await synth.SynthesizeTextToStreamAsync(text).AsTask(ct).ConfigureAwait(false);
             using var netStream = speechStream.AsStreamForRead();
             using var reader = new WaveFileReader(netStream);
-            using var output = new WaveOutEvent();
-            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            output.PlaybackStopped += (_, e) =>
-            {
-                if (e.Exception != null) done.TrySetException(e.Exception);
-                else done.TrySetResult();
-            };
-            using var reg = ct.Register(() =>
-            {
-                try { output.Stop(); } catch { /* ignore */ }
-                done.TrySetCanceled(ct);
-            });
-            output.Init(reader);
-            output.Play();
-            await done.Task.ConfigureAwait(false);
+            await PlayAsync(reader, ct).ConfigureAwait(false);
             return;
         }
         catch (OperationCanceledException) { throw; }
         catch
         {
+            if (tamil) return; // Text only if there is no working local Tamil voice.
             // Fallback to SAPI5 if WinRT OneCore audio fails on this session.
         }
 
@@ -210,6 +237,36 @@ internal sealed class SkydiveSpeaker : IDisposable
                 Thread.Sleep(30);
             }
         }, ct).ConfigureAwait(false);
+    }
+
+    private static async Task PlayAsync(IWaveProvider audio, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (WindowPrivacy.Enabled) return;
+        using var output = new WaveOutEvent();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        output.PlaybackStopped += (_, e) =>
+        {
+            if (e.Exception != null) done.TrySetException(e.Exception);
+            else done.TrySetResult();
+        };
+        output.Init(audio);
+        var sync = new object();
+        using var reg = ct.Register(() =>
+        {
+            lock (sync)
+            {
+                try { output.Stop(); } catch { /* device already closed */ }
+                done.TrySetCanceled(ct);
+            }
+        });
+        lock (sync)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (WindowPrivacy.Enabled) return;
+            output.Play();
+        }
+        await done.Task.ConfigureAwait(false);
     }
 
     public void Dispose()

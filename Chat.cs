@@ -10,13 +10,14 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Dot.Core;
+using Dot.Assistant;
 
 namespace Dot;
 
 public partial class PanelWindow
 {
     CancellationTokenSource? busy, listening;
-    readonly List<(string Role, string Content)> history = [];
+    readonly LocalConversation conversation = new(3700);
     readonly SemaphoreSlim inference = new(1, 1);
 
     void AddSuggestion(string icon, string title, string prompt)
@@ -201,7 +202,7 @@ public partial class PanelWindow
         voice.Stop();
         DropAttachment();
         Messages.Children.Clear();
-        history.Clear();
+        conversation.Clear();
         Input.Clear();
         Welcome.Visibility = Visibility.Visible;
         FocusInput();
@@ -349,8 +350,7 @@ public partial class PanelWindow
         if (input.Trim().ToLowerInvariant() is "show my notes" or "list my notes") { ShowJobs(); JobsView.ScrollToEnd(); return; }
         if (input.ToLowerInvariant().Trim(' ','.','?') is "organize my files" or "organise my files" or "organize files" or "organize a folder")
         {
-            SelectTab(TabTools);
-            ShowFiles(this,new RoutedEventArgs());
+            Reply("Folder sorting was removed with the Tools page.");
             return;
         }
         if (MemoryCommand(input)) return;
@@ -360,14 +360,6 @@ public partial class PanelWindow
         if (plan?.Action == "clarify") { Reply(plan.Text); return; }
         if (plan != null && (plan.Next != null || plan.Action is "open" or "workflow" || plan.IsGoogle)) { Preview(plan); return; }
         await ExecuteForeground(plan ?? new Plan("chat", input), input);
-    }
-
-    void Remember(string request, string response)
-    {
-        history.Add(("user", request));
-        history.Add(("assistant", response));
-        while (history.Count > 0 && (history.Count > 8 || history.Sum(i => i.Content.Length) > 3700))
-            history.RemoveRange(0, 2);
     }
 
     async Task ExecuteForeground(Plan plan, string? original = null)
@@ -410,13 +402,16 @@ public partial class PanelWindow
                     else answer.Text = part;
                     if (Scroll.ScrollableHeight - Scroll.VerticalOffset < 70) Scroll.ScrollToEnd();
                 });
-                int available = Math.Max(0, 4200 - plan.Text.Length);
                 var intent = Requests.Intent(plan.Text);
-                var turns = intent == null ? history.ToList() : [];
-                while (turns.Count > 0 && turns.Sum(h => h.Content.Length) > available) turns.RemoveRange(0, 2);
-                turns.Add(("user", plan.Text));
-                var context = intent == null && LocalOnly ? PersonalMemory.Context(knowledge.Search("").Select(f => f.Text), plan.Text) : "";
-                output = await Ask(Requests.SystemPrompt(DateTime.Now, intent) + context, turns, request.Token, progress);
+                var quick = intent == null ? conversation.QuickReply(plan.Text, ConversationLanguage.Auto) : null;
+                if (quick != null) output = quick;
+                else
+                {
+                    var turns = intent == null ? conversation.Turns(plan.Text) : [("user", plan.Text)];
+                    var context = intent == null && LocalOnly ? PersonalMemory.Context(knowledge.Search("").Select(f => f.Text), plan.Text) : "";
+                    string style = intent == null ? conversation.Instructions(plan.Text, ConversationLanguage.Auto) : "";
+                    output = await Ask(Requests.SystemPrompt(DateTime.Now, intent) + style + context, turns, request.Token, progress);
+                }
                 request.Token.ThrowIfCancellationRequested();
                 if (intent != null && Requests.Proposal(output, DateTime.Now, prefs.Account) is Plan proposed && proposed.Action == intent)
                 {
@@ -431,7 +426,7 @@ public partial class PanelWindow
             request.Token.ThrowIfCancellationRequested();
             answer.Text = output;
             Audit("Completed · " + plan.Action);
-            if (plan.Action is "chat" or "ai") Remember(original ?? plan.Text, output);
+            if (plan.Action is "chat" or "ai") conversation.Remember(original ?? plan.Text, output, ConversationLanguage.Auto);
             // Direct Google output is rendered as inert text and never supplied to the model.
             if (!WindowPrivacy.Enabled && prefs.VoiceEnabled && prefs.Speak && IsVisible && ChatView.IsVisible)
             {

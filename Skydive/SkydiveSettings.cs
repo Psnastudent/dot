@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Dot.Assistant;
 
 namespace Dot.Skydive;
 
@@ -13,6 +14,8 @@ public sealed class SkydiveSettings
 
     public bool Enabled { get; set; }
     public bool ContinuousMode { get; set; }
+    public bool ConversationMode { get; set; }
+    public string ConversationLanguageName { get; set; } = nameof(ConversationLanguage.Auto);
     public bool SpeakReplies { get; set; } = true;
     public bool ConfirmExternalActions { get; set; } = true;
     public bool AllowDesktopControl { get; set; } = true;
@@ -47,6 +50,8 @@ public sealed class SkydiveSettings
     /// <summary>Clamp rates, sanitize model filenames, and normalize contact aliases.</summary>
     public void Normalize()
     {
+        if (!Enum.TryParse(ConversationLanguageName, out ConversationLanguage language) || !Enum.IsDefined(language))
+            ConversationLanguageName = nameof(ConversationLanguage.Auto);
         SpeechRate = Math.Clamp(SpeechRate, -10, 10);
         ConfirmExternalActions = true;
         VoiceFocus = Math.Clamp(VoiceFocus, 0, 2);

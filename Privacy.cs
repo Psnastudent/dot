@@ -12,9 +12,9 @@ public partial class PanelWindow
 {
     // Internet access is scoped to the selected provider. Never persisted across launches.
     CancellationTokenSource? googleSession;
-    bool Online => OnlineView.Visibility == Visibility.Visible || ProviderView.Visibility == Visibility.Visible;
+    bool Online => ProviderView.Visibility == Visibility.Visible;
     bool GoogleActive => !Online && googleSession is { IsCancellationRequested: false };
-    bool LocalOnly => !Online && !OnlineView.IsSending && !ProviderView.IsSending && googleSession == null && login == null && googleRequests == 0;
+    bool LocalOnly => !Online && !ProviderView.IsSending && googleSession == null && login == null && googleRequests == 0;
     int googleRequests;
     bool CanControl => LocalOnly && prefs.ComputerControl && !picking && attachment == null;
     bool CanRead(Plan plan) => GoogleActive &&
@@ -46,7 +46,7 @@ public partial class PanelWindow
         RefreshGoogleControls();
         ControlSwitch.IsEnabled = local;
         HandsFreeSwitch.IsEnabled = local && prefs.ComputerControl;
-        ControlHint.Text = !local ? "Paused. Leave Online and turn off Google to control this PC."
+        ControlHint.Text = !local ? "Paused. Return to local mode and turn off Google to control this PC."
             : !prefs.ComputerControl ? "Allow local control to use reviewed actions or open apps by voice."
             : prefs.HandsFreeApps ? "Say “open Chrome” to launch one app immediately. Other actions still need review."
             : "Review app launches before they run. Turn on voice launches to skip review for one spoken app name.";

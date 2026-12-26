@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using Dot.Assistant;
 using NAudio.Wave;
 using Whisper.net;
 
@@ -255,13 +256,44 @@ internal sealed class WhisperSpeechEngine : IDisposable
         }
     }
 
-    internal async Task<string> TranscribeAsync(float[] samples16k, string? promptHint, CancellationToken ct)
+    internal static string ConversationModel(ConversationLanguage language, string selected) =>
+        language == ConversationLanguage.English ? selected : "ggml-base-q5_1.bin";
+
+    internal static string ConversationLanguageCode(ConversationLanguage language) => language switch
+    {
+        ConversationLanguage.Tamil => "ta",
+        ConversationLanguage.English => "en",
+        _ => "auto"
+    };
+
+    private string ConversationPath(ConversationLanguage language) =>
+        explicitPath.Length > 0 ? explicitPath :
+        ResolveModelPath(ConversationModel(language, selectedModelName?.Invoke() ?? SkydiveSettings.DefaultWhisperModel));
+
+    internal bool ConversationReady(ConversationLanguage language) =>
+        IsValidModelFile(ConversationPath(language)) &&
+        (language == ConversationLanguage.English || !IsEnglishOnlyModel(ConversationPath(language)));
+
+    // The same factory is reused for subsequent turns. Conversation never receives
+    // the contacts, app names or command vocabulary used by the automation recognizer.
+    internal Task<string> TranscribeConversationAsync(float[] samples16k, ConversationLanguage language, CancellationToken ct) =>
+        DecodeAsync(samples16k, ConversationPath(language), ConversationLanguageCode(language),
+            language == ConversationLanguage.Tamil ? "தமிழில் இயல்பான உரையாடல்." : null, ct);
+
+    internal Task<string> TranscribeAsync(float[] samples16k, string? promptHint, CancellationToken ct)
+    {
+        string path = ModelPath;
+        return DecodeAsync(samples16k, path, IsEnglishOnlyModel(path) ? "en" : "auto",
+            string.IsNullOrWhiteSpace(promptHint) ? DefaultPrompt : promptHint, ct);
+    }
+
+    private async Task<string> DecodeAsync(float[] samples16k, string path, string language,
+        string? prompt, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ct.ThrowIfCancellationRequested();
         if (samples16k.Length < 1600) return "";
 
-        string path = ModelPath;
         if (!IsValidModelFile(path))
         {
             var option = FindOption(path);
@@ -280,7 +312,6 @@ internal sealed class WhisperSpeechEngine : IDisposable
             }
 
             int threads = Math.Clamp(Environment.ProcessorCount - 1, 2, 4);
-            string language = IsEnglishOnlyModel(path) ? "en" : "auto";
             var builder = factory.CreateBuilder()
                 .WithLanguage(language)
                 .WithThreads(threads)
@@ -290,8 +321,8 @@ internal sealed class WhisperSpeechEngine : IDisposable
                 .WithTemperature(0.0f)
                 .WithProbabilities()
                 .WithNoSpeechThreshold(0.50f)
-                .WithLogProbThreshold(-0.90f)
-                .WithPrompt(string.IsNullOrWhiteSpace(promptHint) ? DefaultPrompt : promptHint);
+                .WithLogProbThreshold(-0.90f);
+            if (!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
 
             await using var processor = builder.Build();
             var sb = new StringBuilder();

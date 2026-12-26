@@ -574,6 +574,9 @@ internal static class SkydiveChecks
 
         Click(panel.TabSkydive);
         Check(panel.SkydiveView.Visibility == System.Windows.Visibility.Visible, "Skydive tab activates SkydiveView");
+        Check(panel.SkydiveView.FindName("SkydiveGoogleSection") == null &&
+            panel.SkydiveView.FindName("VoiceFocusPicker") == null,
+            "Google setup and Voice & automation moved out of Skydive tab");
         Check(panel.ModeText.Text == "Local", "Skydive preserves Local badge without enabling classic GoogleSwitch");
         snap("Skydive");
         var skydive = panel.SkydiveView;
@@ -585,11 +588,30 @@ internal static class SkydiveChecks
         skydive.NameList.BringIntoView();
         snap("SkydiveNames");
 
-        // Test integrated Google sign-in right from SkydiveView with Read + Gmail Send + Calendar
-        panel.SkydiveView.GoogleReadCheck.IsChecked = true;
-        panel.SkydiveView.GoogleMailCheck.IsChecked = true;
-        panel.SkydiveView.GoogleCalendarCheck.IsChecked = true;
-        Click(panel.SkydiveView.GoogleSignInButton);
+        // Verify Skydive settings category inside Settings hosts Google/Gmail setup and Voice & automation
+        Click(panel.TabSettings);
+        var skydiveSettings = panel.SkydiveSettingsView;
+        Check(panel.SettingsView.Visibility == System.Windows.Visibility.Visible &&
+            skydiveSettings.Visibility == System.Windows.Visibility.Visible,
+            "Settings tab hosts Skydive settings category");
+        skydiveSettings.RevealGoogleSection();
+        panel.UpdateLayout();
+        snap("SkydiveSettings");
+
+        int prevFocus = prefs.Skydive.VoiceFocus;
+        skydiveSettings.VoiceFocusPicker.SelectedIndex = 2;
+        skydiveSettings.ContinuousCheck.IsChecked = true;
+        skydiveSettings.ContinuousCheck.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Check(prefs.Skydive.VoiceFocus == 2 && prefs.Skydive.ContinuousMode, "Skydive voice & automation options save from Settings");
+        skydiveSettings.VoiceFocusPicker.SelectedIndex = prevFocus;
+        skydiveSettings.ContinuousCheck.IsChecked = false;
+        skydiveSettings.ContinuousCheck.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+        // Test integrated Google sign-in from Settings -> Skydive settings with Read + Gmail Send + Calendar
+        skydiveSettings.GoogleReadCheck.IsChecked = true;
+        skydiveSettings.GoogleMailCheck.IsChecked = true;
+        skydiveSettings.GoogleCalendarCheck.IsChecked = true;
+        Click(skydiveSettings.GoogleSignInButton);
         var authUri = new Uri(url());
         var query = System.Web.HttpUtility.ParseQueryString(authUri.Query);
         var redirect = new Uri(query["redirect_uri"]!);
@@ -598,8 +620,9 @@ internal static class SkydiveChecks
         Pump(() => callback.IsCompleted && google.CanWrite("alex@example.test", true));
         Check(google.CanRead("alex@example.test") && google.CanWrite("alex@example.test", true) && google.CanWrite("alex@example.test", false),
             "Skydive integrated Google sign-in granted Read + Send + Calendar");
-        Check(panel.SkydiveView.GoogleAccountSummary.Text.Contains("alex@example.test"), "Skydive Google card shows connected account");
+        Check(skydiveSettings.GoogleAccountSummary.Text.Contains("alex@example.test"), "Skydive Google card in Settings shows connected account");
         Check(!panel.GoogleSwitch.IsChecked!.Value && panel.SkydiveView.MicButton.IsEnabled, "Skydive voice stays enabled after integrated Google sign-in");
+        Click(panel.TabSkydive);
 
         // Test simulated voice command -> confirmation gate -> voice cancel
         panel.SkydiveView.Orchestrator.SimulateUtteranceAsync("send a whatsapp message to Mom saying hi").GetAwaiter().GetResult();

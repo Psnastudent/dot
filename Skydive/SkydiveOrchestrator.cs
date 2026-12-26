@@ -42,6 +42,12 @@ internal sealed class SkydiveOrchestrator : IDisposable
     private readonly OverlayWindow overlay = new();
     private readonly SemaphoreSlim turnGate = new(1, 1);
 
+    // Bind each input to its original mode. A queued conversation must never
+    // become a desktop command when the user clears or switches modes.
+    private sealed record ConversationSession(ConversationLanguage Language, LocalConversation? Chat);
+    private readonly object conversationGate = new();
+    private volatile ConversationSession conversation = new(ConversationLanguage.Auto, null);
+
     private CancellationTokenSource? loopCts;
     private CancellationTokenSource? activeWorkCts;
     private SkydiveAction? pendingAction;
@@ -82,9 +88,40 @@ internal sealed class SkydiveOrchestrator : IDisposable
     internal SkydiveState State { get; private set; } = SkydiveState.Idle;
     internal bool InDictationMode => dictationMode;
     internal SkydiveAction? PendingAction => Volatile.Read(ref pendingAction);
+    internal bool ConversationMode => conversation.Chat != null;
+    internal ConversationLanguage ReplyLanguage => conversation.Language;
     internal bool IsWhisperReady => whisper.IsModelReady;
     internal void RefreshWhisperSelection() { if (!IsBusy) whisper.UnloadModel(); }
     internal void SilenceReplies() => speaker.Stop();
+
+    internal bool SetConversation(bool enabled, ConversationLanguage language)
+    {
+        if (disposed || !turnGate.Wait(0)) return false;
+        try
+        {
+            if (IsBusy || AskWatchedWindow != null || PendingAction != null || dictationMode) return false;
+            lock (conversationGate)
+                conversation = new(language, enabled ? conversation.Chat ?? new LocalConversation() : null);
+            return true;
+        }
+        finally { turnGate.Release(); }
+    }
+
+    internal void ResetConversation()
+    {
+        CancellationTokenSource? loop, work;
+        lock (conversationGate)
+        {
+            if (!ConversationMode) return;
+            loop = Volatile.Read(ref loopCts);
+            work = Volatile.Read(ref activeWorkCts);
+            conversation = new(ReplyLanguage, new LocalConversation());
+        }
+        CancelSafe(loop);
+        CancelSafe(work);
+        speaker.Stop();
+        SetState(SkydiveState.Idle, "Ready");
+    }
 
     // A phrase still being heard at pause/stop must not fall through to the normal
     // command planner after Watch releases its question handler.
@@ -146,15 +183,17 @@ internal sealed class SkydiveOrchestrator : IDisposable
             StopAll();
             return;
         }
-        if (!testOnly) InputDriver.CaptureForegroundIfExternal();
+        var session = conversation;
+        if (!testOnly && session.Chat == null) InputDriver.CaptureForegroundIfExternal();
         pauseWakeWord();
         var cts = new CancellationTokenSource();
         CancelSafe(Interlocked.Exchange(ref loopCts, cts));
-        _ = RunVoiceLoopAsync(cts, testOnly);
+        _ = RunVoiceLoopAsync(cts, testOnly, session);
     }
 
     internal void StopAll()
     {
+        ResetConversation();
         CancelSafe(Volatile.Read(ref loopCts));
         CancelSafe(Volatile.Read(ref activeWorkCts));
         StopWatching?.Invoke();
@@ -168,31 +207,33 @@ internal sealed class SkydiveOrchestrator : IDisposable
     }
 
     internal Task SimulateUtteranceAsync(string text) =>
-        ProcessUtteranceAsync(text, speakReply: false, CancellationToken.None, AskWatchedWindow, fromVoice: true);
+        ProcessUtteranceAsync(text, speakReply: false, CancellationToken.None, conversation, AskWatchedWindow, fromVoice: true);
 
     internal async Task RunTypedCommandAsync(string text, SkydiveAction? expectedChoice = null)
     {
         if (disposed || string.IsNullOrWhiteSpace(text)) return;
         // Bind questions before dispatch. The handler checks its captured Watch
         // session, so a stopped session cannot send a queued question to the planner.
+        var session = conversation;
         var watchAtInput = AskWatchedWindow;
-        InputDriver.CaptureForegroundIfExternal();
+        if (session.Chat == null) InputDriver.CaptureForegroundIfExternal();
         var cts = new CancellationTokenSource();
         CancelSafe(Interlocked.Exchange(ref activeWorkCts, cts));
         bool pinStatus = false;
         try
         {
-            await Task.Run(() => ProcessUtteranceAsync(text, speakReply: prefs.Skydive.SpeakReplies, cts.Token, watchAtInput, expectedChoice), cts.Token)
+            await Task.Run(() => ProcessUtteranceAsync(text, speakReply: prefs.Skydive.SpeakReplies, cts.Token, session, watchAtInput, expectedChoice), cts.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             pinStatus = true;
-            SetState(SkydiveState.Idle, "Stopped.");
+            if (ReferenceEquals(session, conversation)) SetState(SkydiveState.Idle, "Stopped.");
         }
         catch (Exception ex)
         {
             pinStatus = true;
+            if (!ReferenceEquals(session, conversation)) return;
             LogEntry?.Invoke("Skydive", ex.Message);
             SetState(SkydiveState.Idle, ex.Message);
         }
@@ -200,7 +241,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
         {
             Interlocked.CompareExchange(ref activeWorkCts, null, cts);
             cts.Dispose();
-            if (!pinStatus && Volatile.Read(ref pendingAction) == null && !dictationMode && State != SkydiveState.Idle)
+            if (!pinStatus && ReferenceEquals(session, conversation) && Volatile.Read(ref pendingAction) == null && !dictationMode && State != SkydiveState.Idle)
                 SetState(SkydiveState.Idle, "Ready");
         }
     }
@@ -268,6 +309,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
     {
         if (string.IsNullOrWhiteSpace(heard)) return "No speech detected. Check your microphone and try again.";
         string prefix = $"Heard “{heard}”. ";
+        if (ConversationMode) return prefix + "Conversation only.";
         var parsed = SkydiveParser.Parse(heard, false, false);
         if (parsed == null) return prefix + (SkydiveParser.IsUnclearSpeech(heard) ? RetrySpeech : "No direct command matched.");
         var action = prefs.Skydive.CorrectAction(parsed);
@@ -286,7 +328,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
         });
     }
 
-    private async Task RunVoiceLoopAsync(CancellationTokenSource session, bool testOnly)
+    private async Task RunVoiceLoopAsync(CancellationTokenSource session, bool testOnly, ConversationSession input)
     {
         var ct = session.Token;
         bool pinStatus = false;
@@ -295,6 +337,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
             do
             {
                 ct.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(input, conversation)) break;
                 if (!prefs.VoiceEnabled)
                 {
                     pinStatus = true;
@@ -304,9 +347,10 @@ internal sealed class SkydiveOrchestrator : IDisposable
                 speaker.Stop();
 
                 var watchAtInput = AskWatchedWindow;
-                string heard = await ListenOnceAsync(ct, testOnly).ConfigureAwait(false);
+                string heard = await ListenOnceAsync(ct, testOnly, input).ConfigureAwait(false);
                 MicLevelChanged?.Invoke(0);
                 ct.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(input, conversation)) break;
 
                 if (testOnly)
                 {
@@ -334,7 +378,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
                     continue;
                 }
 
-                await ProcessUtteranceAsync(heard, speakReply: prefs.Skydive.SpeakReplies && prefs.VoiceEnabled, ct, watchAtInput, fromVoice: true)
+                await ProcessUtteranceAsync(heard, speakReply: prefs.Skydive.SpeakReplies && prefs.VoiceEnabled, ct, input, watchAtInput, fromVoice: true)
                     .ConfigureAwait(false);
 
                 if (PendingAction is { Choices: null, Intent: not SkydiveIntent.WhatsAppSend }) break;
@@ -349,12 +393,13 @@ internal sealed class SkydiveOrchestrator : IDisposable
         catch (OperationCanceledException)
         {
             pinStatus = true;
-            if (Volatile.Read(ref pendingAction) == null && !dictationMode)
+            if (ReferenceEquals(input, conversation) && Volatile.Read(ref pendingAction) == null && !dictationMode)
                 SetState(SkydiveState.Idle, "Stopped.");
         }
         catch (Exception ex)
         {
             pinStatus = true;
+            if (!ReferenceEquals(input, conversation)) return;
             LogEntry?.Invoke("Skydive", ex.Message);
             SetState(SkydiveState.Idle, ex.Message);
         }
@@ -363,13 +408,13 @@ internal sealed class SkydiveOrchestrator : IDisposable
             MicLevelChanged?.Invoke(0);
             Interlocked.CompareExchange(ref loopCts, null, session);
             session.Dispose();
-            if (!pinStatus && Volatile.Read(ref pendingAction) == null && !dictationMode && State != SkydiveState.Idle)
+            if (!pinStatus && ReferenceEquals(input, conversation) && Volatile.Read(ref pendingAction) == null && !dictationMode && State != SkydiveState.Idle)
                 SetState(SkydiveState.Idle, "Ready");
             if (!disposed) refreshWakeWord();
         }
     }
 
-    private async Task<string> ListenOnceAsync(CancellationToken ct, bool testOnly)
+    private async Task<string> ListenOnceAsync(CancellationToken ct, bool testOnly, ConversationSession session)
     {
         var pending = PendingAction;
         bool confirming = pending != null;
@@ -377,13 +422,21 @@ internal sealed class SkydiveOrchestrator : IDisposable
             : dictationMode ? SkydiveState.Dictating
             : SkydiveState.Listening;
 
-        if (whisper.IsModelReady)
+        bool chatting = session.Chat != null;
+        bool ready = chatting ? whisper.ConversationReady(session.Language) : whisper.IsModelReady;
+        if (chatting && !ready)
+            throw new InvalidOperationException(session.Language == ConversationLanguage.English
+                ? "Download the selected Whisper model in Skydive for English voice, or type your message."
+                : "Download Tamil + English Multilingual in Skydive for voice, or type your message.");
+
+        if (ready)
         {
             try
             {
                 var audio = await whisper.CaptureUtteranceAsync(
                     ready: () => SetState(listenState,
                         testOnly ? "Voice test listening… No actions will run."
+                        : chatting ? "Listening locally for conversation…"
                         : confirming ? PendingHint(pending!)
                         : dictationMode ? "Dictation listening…"
                         : "Listening (Whisper)…"),
@@ -394,11 +447,16 @@ internal sealed class SkydiveOrchestrator : IDisposable
 
                 if (audio.Length == 0) return "";
                 SetState(confirming ? SkydiveState.Confirming : SkydiveState.Transcribing, "Understanding speech…");
+                if (chatting)
+                {
+                    try { return await whisper.TranscribeConversationAsync(audio, session.Language, ct).ConfigureAwait(false); }
+                    finally { Array.Clear(audio); }
+                }
                 string promptHint = WhisperSpeechEngine.BuildContextPrompt(prefs.Skydive.Contacts, prefs.Skydive.NameCorrections.Values);
                 return await whisper.TranscribeAsync(audio, promptHint, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
+            catch (Exception ex) when (!chatting)
             {
                 LogEntry?.Invoke("Skydive", $"Whisper unavailable ({ex.Message}); falling back to Windows Speech.");
             }
@@ -429,13 +487,24 @@ internal sealed class SkydiveOrchestrator : IDisposable
     }
 
     private async Task ProcessUtteranceAsync(string rawUtterance, bool speakReply, CancellationToken ct,
-        Func<string, CancellationToken, Task>? watchAtInput, SkydiveAction? expectedChoice = null, bool fromVoice = false)
+        ConversationSession session, Func<string, CancellationToken, Task>? watchAtInput,
+        SkydiveAction? expectedChoice = null, bool fromVoice = false)
     {
         await turnGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             string utterance = (rawUtterance ?? "").Trim();
-            if (utterance.Length == 0) return;
+            if (utterance.Length == 0 || !ReferenceEquals(session, conversation)) return;
+            ct.ThrowIfCancellationRequested();
+
+            // Keep original words, including short Tamil follow-ups. Neither the
+            // user nor the reply passes through the command parser or planner.
+            if (session.Chat != null)
+            {
+                if (watchAtInput != null || expectedChoice != null || PendingAction != null || dictationMode) return;
+                await ConverseAsync(session, utterance, speakReply, ct).ConfigureAwait(false);
+                return;
+            }
 
             LogEntry?.Invoke("You", utterance);
             audit("Skydive heard command");
@@ -610,6 +679,46 @@ internal sealed class SkydiveOrchestrator : IDisposable
         }
     }
 
+    private async Task ConverseAsync(ConversationSession session, string user, bool speakReply, CancellationToken ct)
+    {
+        var chat = session.Chat!;
+        LogEntry?.Invoke("You", user);
+        if (user.TrimEnd('.', '!', '?', '।').TrimEnd().ToLowerInvariant() is
+            "stop" or "stop talking" or "stop speaking" or "stop listening" or "cancel" or
+            "niruthu" or "niruththu" or "niruthunga" or "pothum" or "podhum" or "stop pannu" or
+            "நிறுத்து" or "நிறுத்துங்க" or "நிறுத்துங்கள்" or "போதும்" or "ஸ்டாப்")
+        {
+            audit("Skydive conversation stopped");
+            StopAll();
+            return;
+        }
+
+        audit("Skydive local conversation requested");
+        string? answer = chat.QuickReply(user, session.Language);
+        if (answer == null)
+        {
+            SetState(SkydiveState.Thinking, "Thinking locally…");
+            await EnsureLocalModelAsync(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(session, conversation)) return;
+            if (string.IsNullOrWhiteSpace(prefs.Model))
+                throw new InvalidOperationException("Choose a local chat model in Settings to continue the conversation.");
+            answer = await chat.ReplyAsync(ai, prefs.Model, user, session.Language, ct).ConfigureAwait(false);
+        }
+
+        lock (conversationGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(session, conversation)) return;
+            chat.Remember(user, answer, session.Language);
+            LogEntry?.Invoke("Skydive", answer);
+        }
+        audit("Skydive replied locally");
+        if (speakReply && ReferenceEquals(session, conversation))
+            await SpeakInternalAsync(answer, ct).ConfigureAwait(false);
+        if (ReferenceEquals(session, conversation)) SetState(SkydiveState.Idle, "Ready");
+    }
+
     internal async Task<string> AnswerWindowAsync(string question, string text, byte[] image, CancellationToken ct)
     {
         await EnsureLocalModelAsync(ct).ConfigureAwait(false);
@@ -638,7 +747,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
 
     private async Task SpeakInternalAsync(string text, CancellationToken ct)
     {
-        if (!prefs.VoiceEnabled || prefs.PrivateMode) return;
+        if (!prefs.VoiceEnabled || !prefs.Skydive.SpeakReplies || prefs.PrivateMode) return;
         SetState(SkydiveState.Speaking, "Speaking…");
         await speaker.SpeakAsync(text, prefs.Skydive.VoiceName, prefs.Skydive.SpeechRate, ct).ConfigureAwait(false);
     }

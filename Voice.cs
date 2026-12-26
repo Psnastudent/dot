@@ -7,6 +7,7 @@ using System.Speech.Recognition;
 using System.Speech.Synthesis;
 using System.Threading;
 using System.Threading.Tasks;
+using Dot.Skydive;
 
 namespace Dot;
 
@@ -16,6 +17,7 @@ internal sealed class Voice : IDisposable
     private readonly Action<SpeechRecognitionEngine> connectInput;
     private readonly Action<SpeechSynthesizer> connectOutput;
     private SpeechSynthesizer? speaker;
+    private readonly SkydiveSpeaker tamil = new();
     private Prompt? playing;
     private readonly SemaphoreSlim microphone = new(1, 1);
     private CancellationTokenSource? listening;
@@ -32,7 +34,7 @@ internal sealed class Voice : IDisposable
 
     public event Action<string>? PlaybackFailed;
     internal event Action? PlaybackEnded;
-    internal bool Speaking => Volatile.Read(ref playing) != null;
+    internal bool Speaking => Volatile.Read(ref playing) != null || tamil.IsSpeaking;
 
     internal async Task WaitForWakeAsync(Func<int> sensitivity, Action ready, CancellationToken ct)
     {
@@ -208,6 +210,11 @@ internal sealed class Voice : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         Stop();
         if (string.IsNullOrWhiteSpace(text)) return;
+        if (SkydiveSpeaker.ContainsTamil(text))
+        {
+            _ = SpeakTamilAsync(text);
+            return;
+        }
         try
         {
             if (speaker == null)
@@ -234,7 +241,18 @@ internal sealed class Voice : IDisposable
         }
     }
 
-    public void Stop() => speaker?.SpeakAsyncCancelAll();
+    private async Task SpeakTamilAsync(string text)
+    {
+        try { await tamil.SpeakAsync(text, null, 0, CancellationToken.None); }
+        catch (Exception) { if (!disposed) PlaybackFailed?.Invoke("Check the offline Tamil voice and Windows playback device."); }
+        finally { if (!disposed) PlaybackEnded?.Invoke(); }
+    }
+
+    public void Stop()
+    {
+        tamil.Stop();
+        speaker?.SpeakAsyncCancelAll();
+    }
 
     public void Dispose()
     {
@@ -242,6 +260,7 @@ internal sealed class Voice : IDisposable
         disposed = true;
         listening?.Cancel();
         Stop();
+        tamil.Dispose();
         speaker?.Dispose();
         speaker = null;
     }

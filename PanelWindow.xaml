@@ -1,5 +1,5 @@
 <Window x:Class="Dot.PanelWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:online="clr-namespace:Dot.Online"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:skydive="clr-namespace:Dot.Skydive"
         Title="Dot" Width="426" Height="652" WindowStyle="None" ResizeMode="NoResize"
         AllowsTransparency="True" Background="Transparent" Topmost="True" ShowInTaskbar="False"
@@ -51,78 +51,14 @@
         </Border>
       </DockPanel>
       <Border Grid.Row="1" Background="#F3F3F8" CornerRadius="13" Padding="4" Margin="0,0,0,14">
-        <UniformGrid Columns="6">
+        <UniformGrid Columns="4">
           <Button Name="TabChat" Padding="1,8" FontSize="12" Content="Chat" Click="ChangeTab"/>
           <Button Name="TabSkydive" Padding="1,8" FontSize="12" Content="Skydive" Click="ChangeTab"/>
           <Button Name="TabJobs" Padding="1,8" FontSize="12" Content="Routines" Click="ChangeTab"/>
-          <Button Name="TabTools" Padding="1,8" FontSize="12" Content="Tools" Click="ChangeTab"/>
-          <Button Name="TabOnline" Padding="1,8" FontSize="12" Content="Online" Click="ChangeTab"/>
           <Button Name="TabSettings" Padding="1,8" FontSize="12" Content="Settings" Click="ChangeTab"/>
         </UniformGrid>
       </Border>
-      <online:OnlineChat Grid.Row="2" x:Name="OnlineView" Visibility="Collapsed"/>
       <skydive:SkydiveView Grid.Row="2" x:Name="SkydiveView" Visibility="Collapsed"/>
-      <DockPanel Grid.Row="2" x:Name="ToolsView" Visibility="Collapsed">
-        <UniformGrid DockPanel.Dock="Top" Rows="1" Margin="0,0,0,12">
-          <Button x:Name="MemoryTab" Content="Memory" Click="ShowMemory" Margin="0,0,4,0"/>
-          <Button x:Name="FilesTab" Content="Files" Click="ShowFiles" Margin="4,0"/>
-          <Button x:Name="LogTab" Content="Action log" Click="ShowLog" Margin="4,0,0,0"/>
-        </UniformGrid>
-        <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="ToolsScroll">
-          <StackPanel Margin="0,0,5,0">
-            <StackPanel Name="MemoryPage">
-              <TextBlock Text="Personal memory" Style="{StaticResource Heading}"/>
-              <TextBlock Text="Only facts you save are used in local chat. Keep passwords, codes and financial details out." Style="{StaticResource Muted}" Margin="0,4,0,10"/>
-              <Border Style="{StaticResource Box}">
-                <StackPanel>
-                  <TextBlock Name="FactLabel" Text="New fact" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                  <TextBox Name="FactInput" MaxLength="250" TextWrapping="Wrap" AutomationProperties.Name="Fact" IsUndoEnabled="False"/>
-                  <TextBlock Name="FactHint" Style="{StaticResource Muted}" Foreground="{StaticResource Violet}" Margin="0,5,0,0"/>
-                  <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                    <Button Name="SaveFactButton" Content="Save fact" Style="{StaticResource Solid}" Click="SaveMemory"/>
-                    <Button Name="CancelFact" Content="Cancel" Click="CancelMemory" Margin="6,0,0,0" Visibility="Collapsed"/>
-                  </StackPanel>
-                </StackPanel>
-              </Border>
-              <DockPanel Margin="0,0,0,10">
-                <TextBlock Text="Search" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                <TextBox Name="FactFilter" TextChanged="FilterMemory" AutomationProperties.Name="Search memories" MaxLength="250"/>
-              </DockPanel>
-              <StackPanel Name="FactList"/>
-            </StackPanel>
-            <StackPanel Name="FilesPage" Visibility="Collapsed">
-              <TextBlock Text="Organize a folder" Style="{StaticResource Heading}"/>
-              <TextBlock Text="Sort documents, media and archives into subfolders on D:. Dot leaves names, existing files and subfolders alone." Style="{StaticResource Muted}" Margin="0,4,0,10"/>
-              <Border Style="{StaticResource Box}">
-                <StackPanel>
-                  <TextBox x:Name="FolderInput" TextWrapping="Wrap" MaxLength="1024" TextChanged="FolderEdited" AutomationProperties.Name="Folder on D drive"/>
-                  <WrapPanel Margin="0,9,0,0">
-                    <Button Name="ChooseFolder" Click="PickFolder" Content="Choose folder"/>
-                    <Button Name="ReviewFiles" Click="PreviewFiles" Content="Preview moves" Style="{StaticResource Solid}" Margin="7,0,0,0"/>
-                  </WrapPanel>
-                  <TextBlock Name="SortStatus" Style="{StaticResource Muted}" Margin="0,8,0,0"/>
-                </StackPanel>
-              </Border>
-              <StackPanel x:Name="SortPreview"/>
-              <WrapPanel Name="ApproveRow" Visibility="Collapsed" Margin="0,0,0,12">
-                <Button Name="ApproveMoves" Click="ApplyFiles" Content="Approve moves" Style="{StaticResource Solid}"/>
-                <Button Content="Cancel" Margin="7,0,0,0" Click="CancelFiles"/>
-              </WrapPanel>
-              <StackPanel Name="SortHistory" Visibility="Collapsed">
-                <TextBlock Text="Undo history" Style="{StaticResource Heading}"/>
-                <WrapPanel Name="BatchNavigation" Margin="0,6,0,0">
-                  <Button Name="NewerBatch" Content="Newer" Click="BrowseBatch"/>
-                  <Button Name="OlderBatch" Content="Older" Click="BrowseBatch" Margin="6,0,0,0"/>
-                </WrapPanel>
-                <TextBlock Name="UndoHint" Margin="0,6,0,6" Style="{StaticResource Muted}"/>
-                <StackPanel Name="UndoList"/>
-                <Button Name="UndoMoves" Click="RestoreFiles" Content="Undo" HorizontalAlignment="Left" Style="{StaticResource Solid}"/>
-              </StackPanel>
-            </StackPanel>
-            <StackPanel Name="LogPage" Visibility="Collapsed"/>
-          </StackPanel>
-        </ScrollViewer>
-      </DockPanel>
       <Grid Grid.Row="2" x:Name="AskHost">
         <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <skydive:ProviderAsk x:Name="ProviderView" Visibility="Collapsed"/>
@@ -370,11 +306,10 @@
                 <ComboBox Name="ModelPicker" SelectionChanged="ModelChanged" AutomationProperties.Name="Ollama model"/>
               </DockPanel>
               <TextBlock Name="ModelStatus" Style="{StaticResource Muted}" Text="Select an installed Ollama model."/>
-              <TextBlock Text="Preferred online provider" FontWeight="SemiBold" Margin="0,12,0,5"/>
-              <ComboBox Name="Preferred" SelectionChanged="PreferredChanged" AutomationProperties.Name="Preferred online provider"/>
-              <TextBlock Text="Chat starts in Local. Online requests require your key and approval. Check your provider’s free quota first." Style="{StaticResource Muted}" Margin="0,6,0,0"/>
+              <TextBlock Text="Chat runs locally with your selected Ollama model. Use ChatGPT, Gemini, or Claude in Chat for web access." Style="{StaticResource Muted}" Margin="0,6,0,0"/>
             </StackPanel>
           </Border>
+          <skydive:SkydiveSettingsView x:Name="SkydiveSettingsView"/>
           <Border Style="{StaticResource Box}">
             <StackPanel>
               <TextBlock Style="{StaticResource Heading}" Text="Desktop" FontSize="16"/>

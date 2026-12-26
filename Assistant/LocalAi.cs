@@ -116,7 +116,7 @@ public sealed class LocalAi : IDisposable
 
     public async Task<string> ChatAsync(string model, string system,
         IReadOnlyList<(string Role, string Content)> history, CancellationToken ct,
-        IProgress<string>? progress = null, byte[]? image = null)
+        IProgress<string>? progress = null, byte[]? image = null, int maxReplyTokens = 384)
     {
         ct.ThrowIfCancellationRequested();
         if (image != null && (image.Length == 0 || history.Count == 0 || history[^1].Role != "user"))
@@ -146,7 +146,7 @@ public sealed class LocalAi : IDisposable
                 model, messages, stream = true, think = false, keep_alive = image == null ? "60s" : "0s",
                 options = new
                 {
-                    num_ctx = 2048, num_predict = image == null ? 384 : 256, num_batch = 128,
+                    num_ctx = 2048, num_predict = image == null ? Math.Clamp(maxReplyTokens, 1, 384) : 256, num_batch = 128,
                     num_thread = Math.Clamp(Environment.ProcessorCount / 2, 1, 4),
                     temperature = image == null ? 0.3 : 0.1
                 }

@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a crash, voice recognition issue, or unexpected behavior in Dot
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please avoid pasting real passwords, API keys, personal emails, or phone numbers.
+  - type: input
+    id: version
+    attributes:
+      label: Dot version or commit
+      placeholder: "e.g. v1.9.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version & hardware
+      placeholder: "e.g. Windows 11 23H2, i3-1215U 8 GB RAM"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Skydive / Chat
+        2. Say or click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted output or screenshots
+      description: Paste any error message or UI text (scrub private data first).

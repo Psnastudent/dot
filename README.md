@@ -1,30 +1,117 @@
+<div align="center">
+
 # Dot for Windows
 
-Dot is a floating desktop assistant for Windows. Press **Ctrl + Shift + Space** to ask a question, set a reminder or get help with the window in front of you. Chat starts in **Local** mode.
+**Privacy-first Windows desktop assistant with offline Skydive voice control (English & Tamil/Tanglish), capture-excluded UI, local Ollama chat, and an isolated virtual browser for ChatGPT, Gemini & Claude.**
 
-[![Watch the 84-second walkthrough](docs/media/dot-preview.png)](https://github.com/Psnastudent/dot/blob/main/docs/media/dot-walkthrough.mp4)
+[![Build Dot](https://github.com/Psnastudent/dot/actions/workflows/ci.yml/badge.svg)](https://github.com/Psnastudent/dot/actions/workflows/ci.yml)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0%20Windows-512BD4?logo=dotnet)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows)](https://github.com/Psnastudent/dot/releases)
+[![Release](https://img.shields.io/github/v/release/Psnastudent/dot?display_name=tag&color=6E56CF)](https://github.com/Psnastudent/dot/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-218462.svg)](LICENSE)
 
-[Download the narrated MP4](https://raw.githubusercontent.com/Psnastudent/dot/main/docs/media/dot-walkthrough.mp4) · [Captions (WebVTT)](docs/media/dot-walkthrough.vtt) · [Full guide](docs/guide.md)
+[Watch Walkthrough](#walkthrough) · [Features](#features) · [Quick Start](#quick-start) · [User Guide](docs/guide.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
-The 84-second walkthrough uses simulated screens to show reminders, Skydive, memory, local region watching, online chat and keyboard shortcuts.
+</div>
 
-## Start Dot
+---
 
-If Dot is installed, launch `D:\wt\Dot\out\Dot.exe`. A second launch brings the running copy forward. For a fresh checkout, follow the [Windows build and model setup](docs/guide.md#install-and-build). The repository contains the C# and WPF source. Models and compiled binaries are separate.
+## Walkthrough
 
-| Try this | Where to start |
+<div align="center">
+
+[![Watch the 84-second Dot walkthrough](docs/media/dot-preview.png)](https://github.com/Psnastudent/dot/blob/main/docs/media/dot-walkthrough.mp4)
+
+**[Download 84s MP4 Walkthrough](https://raw.githubusercontent.com/Psnastudent/dot/main/docs/media/dot-walkthrough.mp4)** · [Captions (WebVTT)](docs/media/dot-walkthrough.vtt) · [Full User Guide](docs/guide.md) · [Offline Tamil Voice Setup](docs/tamil-voice.md)
+
+</div>
+
+Dot opens cleanly from a floating desktop orb or `Ctrl + Shift + Space`, organizes everything into **4 streamlined tabs** (**Chat**, **Skydive**, **Routines**, **Settings**), and runs reliably on modest laptops (tested on Intel Core i3 12th Gen, 8 GB RAM).
+
+---
+
+## Features
+
+### 1. Chat & Isolated Virtual Browser (`Chat`)
+Switch providers from the bottom composer selector without cross-leaking local drafts or files:
+- **Local (Ollama)**: Private on-device chat with conversation follow-ups, encrypted SQLite personal memory (`Remember that …`, `Show my memories`), smart routine creation, and **Share screen** region OCR/vision.
+- **ChatGPT / Gemini / Claude**: Sign into your own accounts inside Dot's isolated WebView2 virtual browser (`chatgpt.com`, `gemini.google.com`, `claude.ai`).
+- **Take screenshot**: Instantly hides Dot, captures the full display (automatically blocking sensitive banking/password/private windows via `ScreenSafety`), and attaches the image directly into the open provider chat box.
+- **Attach screenshot & Watch window**: Pick PNG/JPEG files with zoom preview before attaching, or verify Gmail identity for **Watch window** (`Approve & attach` per snapshot).
+
+### 2. Skydive Hands-Free Voice Automation (`Skydive`)
+Built for low-resource Windows PCs using local Whisper (`ggml-base.en-q5_1.bin` / multilingual Tamil+English `ggml-base-q5_1.bin` / high-accuracy `ggml-small.en-q5_1.bin`) and Windows Speech fallback:
+- **English, Tamil & Tanglish commands**: Understands everyday desktop commands (`Open Chrome`, `Open Santhosh profile`, `chrome open pannu`, `pattu podu`, `adutha pattu`, `niruthu`, `Vidya ku whatsapp anuppu ...`).
+- **Safe dry-run & human approval gates**: **Test voice** displays what Dot heard without running actions; WhatsApp, Gmail, Calendar writes, and AI browser sends pause at **Confirm before sending** (`Approve & Send` / `Cancel` in C#).
+- **Name teaching & quick contacts**: Fix recurring speech-to-text spellings (`Teach a name`) and disambiguate matching contacts (`Quick contacts`).
+- **Local Tamil TTS (optional)**: Read Tamil replies aloud offline via Piper (`InstallTamilVoice.ps1`, see [docs/tamil-voice.md](docs/tamil-voice.md)).
+
+### 3. Privacy & Meeting Safety (`Settings`)
+- **Capture-excluded windows (`Private: ON`)**: Applies `SetWindowDisplayAffinity` (`WDA_EXCLUDEFROMCAPTURE`) across Dot windows and popups and verifies with `GetWindowDisplayAffinity`. Always test in your meeting software preview (`Private window` section in [docs/guide.md](docs/guide.md#private-window)).
+- **Skydive settings category**: Centralized inside **Settings → Skydive settings** with **Google Login & Gmail Setup** (`Import JSON`, granular Read/Send/Calendar toggles) and **Voice & automation** (continuous mode, spoken replies, desktop control, noise-rejection voice focus, voice picker, speech speed).
+- **DPAPI & Windows Credential Manager**: Local memory facts, preferences, and tokens stay encrypted per Windows user (`dot.sqlite`, DPAPI `.dat`, and Windows Credential Manager).
+
+---
+
+## Quick Start
+
+### Option A — Download Windows Release
+1. Download `Dot-v1.9.0-windows.zip` from [GitHub Releases](https://github.com/Psnastudent/dot/releases).
+2. Extract to a private folder on `D:` (for example `D:\wt\Dot\out\`).
+3. Run `Dot.exe` (a second launch brings the running orb/panel forward).
+
+### Option B — Build from Source
+Requirements: **Windows 10 build 19041+**, **.NET 10 SDK**, and local models placed under `D:` ([full install steps](docs/guide.md#install-and-build)).
+
+```powershell
+Set-Location -LiteralPath 'D:\wt\Dot'
+.\Build.ps1
+.\out\Dot.exe
+```
+
+Optional runtime checks:
+```powershell
+dotnet run --project .\Tests\Dot.Tests.csproj -c Release --no-build -- --capture-probe
+```
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
 | --- | --- |
-| Set a reminder | In **Chat → Local**, type “Remind me to stretch in 20 minutes.” |
-| Ask about an error | In **Skydive**, select **Watch window**, bring the error into view and ask “What does this mean?” |
-| Check speech recognition safely | In **Skydive**, choose **Test voice** and say “Open Chrome.” The test shows what Dot heard without launching Chrome. |
-| Save a fact | Type “Remember that my project is Acorn” and choose **Save fact**. Find it under **Tools → Memory**. |
+| `Ctrl + Shift + Space` | Open/close panel and floating orb (privacy toggle) |
+| `Ctrl + Alt + Space` | Toggle Chat panel |
+| `Ctrl + Alt + V` | Start or stop Skydive voice control |
+| `Ctrl + Alt + H` | Hide or restore all Dot windows |
+| `Ctrl + M` | Dictate a Chat request |
+| `Ctrl + Shift + S` | Capture a screen region in Local Chat |
+| `Esc` | Stop active Skydive/Watch task or collapse panel |
 
-## Choose where a question goes
+---
 
-**Local** uses Ollama on your PC. [Skydive Watch and selected regions](docs/guide.md#screen-questions) work without a Google account.
+## Repository Structure
 
-**ChatGPT**, **Gemini** and **Claude** open their own sign-in pages in Dot’s [virtual browser](docs/guide.md#online-chat-in-the-composer). **Take screenshot** instantly captures the full display (respecting ScreenSafety checks) and sends the image directly into the open provider chat box; **Attach screenshot** lets you pick and review a PNG or JPEG before attaching. Check the provider’s draft before pressing Send yourself.
+```text
+Dot/
+├── Assistant/     # Local Ollama runner, server lifecycle & bounded conversation state
+├── Capture/       # Region picker, full-display capture, Windows OCR & ScreenSafety
+├── Core/          # SQLite encrypted Knowledge store, schedules, DPAPI utilities
+├── Google/        # Desktop OAuth loop, Gmail & Google Calendar bridges
+├── Online/        # Outbound text payload helpers & isolated test doubles
+├── Skydive/       # Whisper VAD/decoder, Tanglish/phonetics parser, HUD, Virtual Browser & Settings UI
+├── Tests/         # Offline UI, privacy, Skydive voice, Tamil routing & capture probe checks
+├── Wake/          # Offline Vosk "Hey Dot" detector & local recognition
+├── docs/          # User guide, Tamil voice setup & rendered MP4 walkthrough
+├── Build.ps1      # Restore, -warnaserror Release build, test runner & publish to .\out
+└── Dot.csproj     # .NET 10 WPF + WinForms desktop target
+```
 
-**Watch window** in a provider tab requires [verified Gmail](docs/guide.md#verify-gmail-for-watch) and **Private: ON**. Watching stays local. Only the single image you approve goes to the selected provider. For text-only chat with your own API keys, choose **Online**.
+---
 
-**Before a meeting**, check **Private: ON** and [test from a second device](docs/guide.md#private-window). Some recorders can still show Dot. Browser sign-in pages and other apps can appear in screen shares. Press **Ctrl + Alt + H** to hide Dot and its orb.
+## Community & Policies
+
+- [User Guide](docs/guide.md) — detailed walkthrough of privacy checks, Ollama models, Skydive commands, and Google setup
+- [Contributing](CONTRIBUTING.md) — local test suite, style rules, and PR verification checklist
+- [Security Policy](SECURITY.md) — private vulnerability reporting and security boundaries
+- [License](LICENSE) — MIT License
