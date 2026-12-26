@@ -168,18 +168,21 @@ internal sealed class SkydiveOrchestrator : IDisposable
     }
 
     internal Task SimulateUtteranceAsync(string text) =>
-        ProcessUtteranceAsync(text, speakReply: false, CancellationToken.None, fromVoice: true);
+        ProcessUtteranceAsync(text, speakReply: false, CancellationToken.None, AskWatchedWindow, fromVoice: true);
 
     internal async Task RunTypedCommandAsync(string text, SkydiveAction? expectedChoice = null)
     {
         if (disposed || string.IsNullOrWhiteSpace(text)) return;
+        // Bind questions before dispatch. The handler checks its captured Watch
+        // session, so a stopped session cannot send a queued question to the planner.
+        var watchAtInput = AskWatchedWindow;
         InputDriver.CaptureForegroundIfExternal();
         var cts = new CancellationTokenSource();
         CancelSafe(Interlocked.Exchange(ref activeWorkCts, cts));
         bool pinStatus = false;
         try
         {
-            await Task.Run(() => ProcessUtteranceAsync(text, speakReply: prefs.Skydive.SpeakReplies, cts.Token, expectedChoice), cts.Token)
+            await Task.Run(() => ProcessUtteranceAsync(text, speakReply: prefs.Skydive.SpeakReplies, cts.Token, watchAtInput, expectedChoice), cts.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -300,6 +303,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
                 }
                 speaker.Stop();
 
+                var watchAtInput = AskWatchedWindow;
                 string heard = await ListenOnceAsync(ct, testOnly).ConfigureAwait(false);
                 MicLevelChanged?.Invoke(0);
                 ct.ThrowIfCancellationRequested();
@@ -330,7 +334,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
                     continue;
                 }
 
-                await ProcessUtteranceAsync(heard, speakReply: prefs.Skydive.SpeakReplies && prefs.VoiceEnabled, ct, fromVoice: true)
+                await ProcessUtteranceAsync(heard, speakReply: prefs.Skydive.SpeakReplies && prefs.VoiceEnabled, ct, watchAtInput, fromVoice: true)
                     .ConfigureAwait(false);
 
                 if (PendingAction is { Choices: null, Intent: not SkydiveIntent.WhatsAppSend }) break;
@@ -424,8 +428,8 @@ internal sealed class SkydiveOrchestrator : IDisposable
         };
     }
 
-    internal async Task ProcessUtteranceAsync(string rawUtterance, bool speakReply, CancellationToken ct,
-        SkydiveAction? expectedChoice = null, bool fromVoice = false)
+    private async Task ProcessUtteranceAsync(string rawUtterance, bool speakReply, CancellationToken ct,
+        Func<string, CancellationToken, Task>? watchAtInput, SkydiveAction? expectedChoice = null, bool fromVoice = false)
     {
         await turnGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -476,7 +480,7 @@ internal sealed class SkydiveOrchestrator : IDisposable
 
             // Only a user's utterance reaches the parser. Screen data and the model's
             // answer stay in the protected view, outside planning, speech and history.
-            if (AskWatchedWindow is { } ask && SkydiveWatch.IsQuestion(action))
+            if (watchAtInput is { } ask && SkydiveWatch.IsQuestion(action))
             {
                 SetState(SkydiveState.Thinking, "Checking the active window locally…");
                 await ask(utterance, ct).ConfigureAwait(false);

@@ -198,6 +198,7 @@ internal static class GoogleWriteChecks
     internal sealed class FakeGoogle : HttpMessageHandler
     {
         internal int Calls, Writes;
+        internal string ProfileEmail = User;
         internal string Granted = $"{GoogleWriteChecks.Send} {Events} {Read}", LastUri = "";
         internal JsonElement Payload;
         internal bool RejectWrite;
@@ -213,7 +214,7 @@ internal static class GoogleWriteChecks
                 return Json(new { scope = Granted, expires_in = 3600, access_token = "access", refresh_token = "refresh" });
             Check(request.Headers.Authorization?.ToString() == "Bearer access", "authenticated request");
             if (url == "https://openidconnect.googleapis.com/v1/userinfo")
-                return Json(new { sub = "demo", email = User, email_verified = true });
+                return Json(new { sub = "demo", email = ProfileEmail, email_verified = true });
             Check(request.Method == HttpMethod.Post && request.Content?.Headers.ContentType?.MediaType == "application/json",
                 "JSON write");
             Writes++;

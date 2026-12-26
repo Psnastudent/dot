@@ -51,7 +51,7 @@
                 <StackPanel Name="BrowserPlaceholder" VerticalAlignment="Center" Margin="20">
                   <TextBlock Name="BrowserPlaceholderTitle" FontWeight="SemiBold" FontSize="17"/>
                   <TextBlock Name="BrowserPlaceholderUrl" Foreground="{StaticResource Violet}" FontSize="12.5" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                  <TextBlock Text="Sign in inside Dot with your email, password, or SSO. External websites stay blocked." Style="{StaticResource Muted}" Margin="0,8,0,0"/>
+                  <TextBlock Text="Sign in on the provider’s page. If it blocks embedded sign-in, choose Account → System browser." Style="{StaticResource Muted}" Margin="0,8,0,0"/>
                 </StackPanel>
                 <Grid Name="WebHost"/>
               </Grid>
@@ -80,7 +80,7 @@
                   <Button Name="Website" Click="BrowserClick" Style="{StaticResource DarkLink}" Margin="0,0,4,0"/>
                   <Button Name="ClearBrowser" Content="Clear browser logins" Click="ClearBrowserClick" Style="{StaticResource DarkLink}" Margin="4,0,0,0"/>
                 </UniformGrid>
-                <TextBlock Text="Saved cookies stay inside Dot on D:. Use the Online tab anytime for API keys." Style="{StaticResource DarkLabel}"/>
+                <TextBlock Text="The system browser has a separate login and can appear in screen shares. For API keys, use the Online tab." Style="{StaticResource DarkLabel}"/>
               </StackPanel>
               <StackPanel Name="GooglePage" Visibility="Collapsed">
                 <TextBlock Style="{StaticResource DarkLabel}" Text="Verify Gmail once for this session to unlock Watch window across ChatGPT, Gemini, and Claude."/>
@@ -105,12 +105,35 @@
                   <TextBlock Name="Identity" Foreground="#7CF0BA" FontWeight="SemiBold" Margin="0,12"/>
                   <Button Content="Sign out" Click="SignOutClick" Style="{StaticResource DarkLink}"/>
                 </StackPanel>
-                <TextBlock Text="Watch stays on this device until you choose Attach screen." Style="{StaticResource DarkLabel}"/>
+                <TextBlock Text="Watch runs locally. Review one image and approve it before sharing." Style="{StaticResource DarkLabel}"/>
               </StackPanel>
             </Grid>
           </ScrollViewer>
         </DockPanel>
       </Border>
+      <DockPanel Name="ReviewPane" Visibility="Collapsed">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+          <TextBlock Text="Review screenshot" Style="{StaticResource Heading}"/>
+          <TextBlock Name="ReviewTarget" Foreground="{StaticResource Violet}" FontWeight="SemiBold" Margin="0,4,0,0"/>
+          <TextBlock Text="The site may upload this image as soon as it’s attached. You send the chat message yourself." Style="{StaticResource Muted}" Margin="0,5,0,0"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <TextBlock Text="Question for the chat box (optional)" Style="{StaticResource Muted}" Margin="0,6,0,4"/>
+          <TextBox Name="Question" AutomationProperties.Name="Optional question for this screenshot" IsUndoEnabled="False"
+                   MaxLength="6000" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48" MaxHeight="82" VerticalScrollBarVisibility="Auto"/>
+          <DockPanel Margin="0,9,0,0">
+            <Button Name="DiscardImage" Content="Cancel" Click="DiscardClick" Margin="0,0,7,0"/>
+            <Button Name="ApproveImage" Content="Approve &amp; attach" Click="ApproveClick" Style="{StaticResource Solid}"/>
+          </DockPanel>
+        </StackPanel>
+        <Border CornerRadius="12" Background="#F0EFF7" Padding="4">
+          <ScrollViewer Name="PictureScroll" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled">
+            <Button Background="Transparent" HorizontalContentAlignment="Stretch" Click="ZoomClick" Padding="0" AutomationProperties.Name="Toggle full size screenshot">
+              <Image Name="ReviewImage" Stretch="Uniform"/>
+            </Button>
+          </ScrollViewer>
+        </Border>
+      </DockPanel>
     </Grid>
   </DockPanel>
 </UserControl>

@@ -81,20 +81,24 @@ Open **Chat**. The selector next to **Ask Dot anything** starts on **Local**. Se
 | Gemini | [Gemini](https://gemini.google.com/) | [Google AI Studio keys](https://aistudio.google.com/apikey) |
 | Claude | [Claude](https://claude.ai/) | [Anthropic Console keys](https://console.anthropic.com/settings/keys) |
 
-1. Choose **ChatGPT**, **Gemini** or **Claude**. Dot stays in its compact panel and opens **Virtual browser** so you can log in with your own email, password, or SSO (`chatgpt.com`, `gemini.google.com`, `claude.ai` plus official sign-in pages only; external websites and file downloads are blocked). Session cookies stay inside `D:\wt\Dot\out\data\web-browser`. Choose **Wide** if you want extra width temporarily, or **Account → Clear browser logins** to reset saved web sessions.
-2. To return to Dot’s local assistant, select **Local** at the bottom.
+1. Choose **ChatGPT**, **Gemini** or **Claude**. Check the host above the embedded page and enter credentials only on the provider’s own login page. Use **Wide** for extra room. The virtual browser uses Microsoft Edge WebView2 and stores its profile in the Windows user’s data folder under `D:\wt\Dot\out\data`. Choose **Account → Clear browser logins** to clear the web data for all three providers after confirmation.
+2. Some services restrict embedded login. **Account → System browser** opens a separate browser session that can appear in a screen share. Signing in there leaves Dot’s browser session unchanged. You can also use your own API key in **Online**. Provider fees may apply.
+3. To return to Dot’s local assistant, select **Local** at the bottom. Changing providers closes the current page and discards pending screenshot reviews. Finish any unsent website drafts first.
 
-### Take or attach a screenshot directly
+### Review a screenshot before sharing
 
 1. Open **ChatGPT**, **Gemini** or **Claude** and sign in.
-2. Click **Take screenshot** to select any region on screen (Dot hides itself during selection and blocks protected windows), or click **Attach screenshot** to choose a PNG or JPEG from disk. Dot inserts the image straight into the active provider’s prompt composer with no intermediate review step.
+2. Choose **Take screenshot** to manually select a region or **Attach screenshot** to pick a PNG or JPEG file. Both options work without Gmail verification. Wait for the chat page to load first.
+3. Check the destination and image. Click the image to zoom. You can type an optional question for an empty chat box. **Cancel** clears the review without handing the image to the page.
+4. **Approve & attach** gives the page access to the reviewed image and optional question. The site may upload the image right away. Check the website draft before you press Send. If Dot cannot confirm the attachment, inspect the draft before trying again. Website controls can change.
 
 ### Verify Gmail for Watch
 
 1. Check **Private: ON** and turn off **Enable Google online**. Open **Account → Watch access** in the selected provider. If you haven’t configured Google yet, follow the [Desktop OAuth setup guide](../GoogleSetup.html) to create a Desktop app client and choose **Import JSON**. Keep the file private. An existing Google Desktop client works here too.
 2. Choose **Continue with Google**. Leave the email field blank to choose an account, or enter your primary `@gmail.com` or `@googlemail.com` address first to prefill Google’s page. Review the request before opening the browser. An email hint may appear in browser history.
 3. Complete sign-in on `accounts.google.com`. Dot checks Google’s verified address and any email you typed. This identity check requests only `openid email`. It keeps the verified address in memory for this session. Existing Gmail and Calendar permissions are unchanged.
-4. Select **Watch window**, bring the target window into view, and click **Attach screen** to insert the current window capture into the active provider. Window watching stays local until you click **Attach screen**. Use **Pause watch** or **Stop** anytime.
+4. Select **Watch window**, bring the target window into view and click **Attach screen** to review a fresh image. The provider receives an image only after **Approve & attach**. Watch never streams video to the site. Use **Pause**, **Resume** or **Stop** to control local reading.
+5. The verification applies across the three provider tabs until you select **Account → Watch access → Sign out**, lock Windows or quit Dot. It grants no access to your provider accounts. Each website handles its own login.
 
 **Try a safe preview** with a text editor showing “Example error 404”. Ask “What does this mean?” and cancel at the preview. Check that you can still attach a screenshot after signing out. If sign-in fails, check that the Google Desktop client is available and the primary address matches the account you chose.
 

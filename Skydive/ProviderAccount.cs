@@ -11,7 +11,7 @@ public partial class ProviderAsk
 {
     void AccountClick(object sender, RoutedEventArgs e)
     {
-        if (!IsVisible || operation != null) return;
+        if (!IsVisible || operation != null || review != null) return;
         StopScreenWatch();
         bool access = sender == GoogleTab;
         if (!Sheet.IsVisible)
@@ -56,7 +56,14 @@ public partial class ProviderAsk
                 "Claude" => "https://claude.ai/login",
                 _ => throw new InvalidOperationException()
             };
-        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
+        if (!PrivatePrompt.Confirm(Window.GetWindow(this),
+            $"Open {address} in the system browser? It can appear in screen shares. Sign-in there stays separate from Dot’s virtual browser.", "Open browser")
+            || !Active || !Sheet.IsVisible) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
+            audit(sender == Guide ? "Opened Google setup guide" : "Opened " + Provider + " in system browser");
+        }
         catch (Exception) { Status.Text = "Couldn’t open your browser."; }
     }
 
@@ -104,12 +111,14 @@ public partial class ProviderAsk
     internal void SignOut()
     {
         operation?.Cancel();
+        DiscardReview();
         StopScreenWatch();
         if (verified.Length != 0) audit("Google Watch session ended");
         verified = "";
         Identity.Text = "";
         Email.Clear();
         ShowIdentity();
+        UpdateWatch();
     }
 
     void SignOutClick(object sender, RoutedEventArgs e)
@@ -122,7 +131,7 @@ public partial class ProviderAsk
     {
         if (!Active || !BrowserPage.IsVisible || operation != null) return;
         if (!PrivatePrompt.Confirm(Window.GetWindow(this),
-            "Clear signed-in ChatGPT, Gemini, and Claude cookies stored inside Dot’s virtual browser?", "Clear logins")
+            "Clear cookies, website data and browsing history for ChatGPT, Gemini and Claude in Dot’s virtual browser? This signs you out of all three sites.", "Clear logins")
             || !Active || !BrowserPage.IsVisible) return;
         await RunAsync("Clear browser logins", async ct =>
         {

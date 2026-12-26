@@ -12,6 +12,41 @@ internal static class SkydiveWatchChecks
 {
     internal static void Run() => Task.Run(CheckAsync).GetAwaiter().GetResult();
 
+    // Hold the turn gate with a fake first question. Replace Watch while a second
+    // question is queued, just as when stopping and immediately restarting it.
+    internal static void CheckQueuedQuestion(SkydiveOrchestrator engine)
+    {
+        var previous = engine.AskWatchedWindow;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int originalTurns = 0, replacementTurns = 0;
+        try
+        {
+            engine.AskWatchedWindow = (_, _) =>
+            {
+                originalTurns++;
+                return release.Task;
+            };
+            var first = engine.SimulateUtteranceAsync("What does this code do?");
+            Check(originalTurns == 1 && !first.IsCompleted, "The first Watch question did not hold the turn gate.");
+            var queued = engine.RunTypedCommandAsync("Explain this error");
+            engine.AskWatchedWindow = (_, _) =>
+            {
+                replacementTurns++;
+                return Task.CompletedTask;
+            };
+            release.SetResult();
+            Task.WhenAll(first, queued).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            Check(originalTurns == 2 && replacementTurns == 0, "A queued question escaped its original Watch session.");
+            engine.SimulateUtteranceAsync("Explain this error").GetAwaiter().GetResult();
+            Check(replacementTurns == 1, "A new question did not use the new Watch session.");
+        }
+        finally
+        {
+            release.TrySetResult();
+            engine.AskWatchedWindow = previous;
+        }
+    }
+
     private static async Task CheckAsync()
     {
         bool allowed = false;

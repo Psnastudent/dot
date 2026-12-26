@@ -220,9 +220,12 @@ internal static class Program
             Verify(googleStub.Calls == 2 && googleStub.Writes == 0, "only token exchange and identity request");
             Console.WriteLine("PASS Google chooser, email prefill, approval, cancellation and sign-in only");
             SkydiveChecks.CheckPanel(panel, prefs, google, () => signInUrl, Snap);
+            SkydiveWatchChecks.CheckQueuedQuestion(panel.SkydiveView.Orchestrator);
             ProviderBrowserChecks.Run();
-        ComposerChecks.Run(panel, Snap);
-            Console.WriteLine("PASS isolated composer, manual screenshot approval, key isolation and cleanup");
+            googleStub.ProfileEmail = "testfixture@gmail.com";
+            ComposerChecks.Run(panel, Snap, () => signInUrl);
+            Verify(googleStub.Writes == 0, "verifying Watch identity does not send mail or create events");
+            Console.WriteLine("PASS provider login panels, image approval, sign-out gate and cleanup");
             if (liveOcr)
             {
                 var sample = PrivacyChecks.Example("HTTP error 404 Not Found");
