@@ -282,9 +282,10 @@ internal static class InputDriver
         nint target = targetWindow != 0 ? targetWindow : ResolveExternalTargetOrThrow();
         FocusAndVerifyExternalWindow(target);
 
-        // Dispatch one character (or UTF-16 surrogate pair) per SendInput call and yield briefly so
-        // Windows 11 TSF / WinUI / Chromium input loops never overwrite queued VK_PACKET characters
-        // with the final character in a multi-character burst.
+        // Dispatch one character (or UTF-16 surrogate pair) per SendInput call and flush each distinct
+        // UI thread inside the target window (e.g. Win11 Notepad's RichEditD2DPT thread) so queued
+        // VK_PACKET characters never overwrite each other to the final character.
+        var syncWindows = CollectSyncWindows(target);
         var batches = BuildUnicodeBatches(text);
         for (int i = 0; i < batches.Length; i++)
         {
@@ -295,10 +296,28 @@ internal static class InputDriver
                 throw new InvalidOperationException("Typing stopped. Check the focused window and the text entered so far.");
             if (i + 1 < batches.Length)
             {
-                SendMessageTimeoutW(target, 0x0000 /* WM_NULL */, 0, 0, 0x0002 /* SMTO_ABORTIFHUNG */, 20, out _);
-                Thread.Sleep(4);
+                foreach (nint syncHwnd in syncWindows)
+                    SendMessageTimeoutW(syncHwnd, 0x0000 /* WM_NULL */, 0, 0, 0x0002 /* SMTO_ABORTIFHUNG */, 20, out _);
+                Thread.Sleep(5);
             }
         }
+    }
+
+    private static nint[] CollectSyncWindows(nint root)
+    {
+        var list = new List<nint>(4) { root };
+        var seenThreads = new HashSet<uint>();
+        uint rootTid = GetWindowThreadProcessId(root, out _);
+        if (rootTid != 0) seenThreads.Add(rootTid);
+        EnumChildWindows(root, (child, _) =>
+        {
+            if (list.Count >= 4) return false;
+            uint tid = GetWindowThreadProcessId(child, out uint _);
+            if (tid != 0 && seenThreads.Add(tid))
+                list.Add(child);
+            return true;
+        }, 0);
+        return [.. list];
     }
 
     internal static InputPacket BuildExtendedKeyPacket(ushort vk, bool keyUp) => new()
@@ -566,6 +585,7 @@ internal static class InputDriver
     private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
 
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, nint lParam);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, EnumWindowsProc callback, nint lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, System.Text.StringBuilder text, int maxCount);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attr, out int value, int cbSize);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
