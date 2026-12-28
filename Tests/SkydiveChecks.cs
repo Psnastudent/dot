@@ -240,6 +240,22 @@ internal static class SkydiveChecks
         var packets = InputDriver.BuildUnicodePackets("Hi\n");
         Check(packets.Length == 6, "2 unicode chars (down+up each) plus Return (down+up)");
 
+        string literalUrl = "AliSharjeell/BUADive";
+        var urlBatches = InputDriver.BuildUnicodeBatches(literalUrl);
+        Check(urlBatches.Length == literalUrl.Length, "one atomic SendInput batch per typed character");
+        for (int idx = 0; idx < literalUrl.Length; idx++)
+        {
+            Check(urlBatches[idx].Length == 2 &&
+                  urlBatches[idx][0].Data.Keyboard.Scan == literalUrl[idx] &&
+                  urlBatches[idx][1].Data.Keyboard.Scan == literalUrl[idx],
+                $"batch {idx} preserves exact character '{literalUrl[idx]}' without VK_PACKET overwrite");
+        }
+        var surrogateBatches = InputDriver.BuildUnicodeBatches("a😀b");
+        Check(surrogateBatches.Length == 3 && surrogateBatches[1].Length == 4,
+            "surrogate pair stays grouped in one atomic batch");
+        Check(SkydiveParser.Parse("type " + literalUrl, false, false) is { Intent: SkydiveIntent.TypeText, Text: "AliSharjeell/BUADive" },
+            "type parser preserves slash and mixed case verbatim");
+
         Check(AppCatalog.ResolveWebUrl("youtube.com") == "https://youtube.com/", "upgrades bare domain to https");
         Check(AppCatalog.ResolveWebUrl("https://example.com/path?q=1") == "https://example.com/path?q=1", "preserves valid https path");
         Check(AppCatalog.ResolveWebUrl("javascript:alert(1)") == null, "blocks unsafe URI schemes");

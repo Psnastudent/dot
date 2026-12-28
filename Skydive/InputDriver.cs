@@ -218,35 +218,60 @@ internal static class InputDriver
 
     internal static InputPacket[] BuildUnicodePackets(string text)
     {
+        var batches = BuildUnicodeBatches(text);
+        if (batches.Length == 0) return [];
+        var list = new List<InputPacket>(batches.Length * 2);
+        foreach (var stroke in batches)
+            list.AddRange(stroke);
+        return [.. list];
+    }
+
+    internal static InputPacket[][] BuildUnicodeBatches(string text)
+    {
         if (string.IsNullOrEmpty(text)) return [];
-        var list = new List<InputPacket>(text.Length * 2);
+        var batches = new List<InputPacket[]>(text.Length);
         for (int i = 0; i < text.Length; i++)
         {
             char c = text[i];
             if (c == '\r')
             {
                 if (i + 1 < text.Length && text[i + 1] == '\n') i++;
-                AddVirtualKey(list, VkReturn);
+                batches.Add([KeyPacket(VkReturn, keyUp: false), KeyPacket(VkReturn, keyUp: true)]);
                 continue;
             }
             if (c == '\n')
             {
-                AddVirtualKey(list, VkReturn);
+                batches.Add([KeyPacket(VkReturn, keyUp: false), KeyPacket(VkReturn, keyUp: true)]);
                 continue;
             }
-            list.Add(new InputPacket
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
             {
-                Type = InputKeyboard,
-                Data = new InputUnion { Keyboard = new KeyboardInput { Scan = c, Flags = KeyEventFUnicode } }
-            });
-            list.Add(new InputPacket
-            {
-                Type = InputKeyboard,
-                Data = new InputUnion { Keyboard = new KeyboardInput { Scan = c, Flags = KeyEventFUnicode | KeyEventFKeyUp } }
-            });
+                char low = text[++i];
+                batches.Add([
+                    UnicodePacket(c, keyUp: false),
+                    UnicodePacket(low, keyUp: false),
+                    UnicodePacket(c, keyUp: true),
+                    UnicodePacket(low, keyUp: true)
+                ]);
+                continue;
+            }
+            batches.Add([UnicodePacket(c, keyUp: false), UnicodePacket(c, keyUp: true)]);
         }
-        return [.. list];
+        return [.. batches];
     }
+
+    private static InputPacket UnicodePacket(char c, bool keyUp) => new()
+    {
+        Type = InputKeyboard,
+        Data = new InputUnion
+        {
+            Keyboard = new KeyboardInput
+            {
+                Scan = c,
+                Flags = keyUp ? KeyEventFUnicode | KeyEventFKeyUp : KeyEventFUnicode
+            }
+        }
+    };
 
     internal static void TypeUnicode(string text, nint targetWindow = 0, CancellationToken ct = default)
     {
@@ -257,17 +282,22 @@ internal static class InputDriver
         nint target = targetWindow != 0 ? targetWindow : ResolveExternalTargetOrThrow();
         FocusAndVerifyExternalWindow(target);
 
-        var packets = BuildUnicodePackets(text);
-        const int batch = 80;
-        for (int offset = 0; offset < packets.Length; offset += batch)
+        // Dispatch one character (or UTF-16 surrogate pair) per SendInput call and yield briefly so
+        // Windows 11 TSF / WinUI / Chromium input loops never overwrite queued VK_PACKET characters
+        // with the final character in a multi-character burst.
+        var batches = BuildUnicodeBatches(text);
+        for (int i = 0; i < batches.Length; i++)
         {
-            int count = Math.Min(batch, packets.Length - offset);
-            var slice = packets[offset..(offset + count)];
+            var stroke = batches[i];
             ct.ThrowIfCancellationRequested();
             if (!SameWindow(target, GetForegroundWindow()) ||
-                SendInput((uint)slice.Length, slice, Marshal.SizeOf<InputPacket>()) != slice.Length)
+                SendInput((uint)stroke.Length, stroke, Marshal.SizeOf<InputPacket>()) != stroke.Length)
                 throw new InvalidOperationException("Typing stopped. Check the focused window and the text entered so far.");
-            if (offset + count < packets.Length) Thread.Sleep(4);
+            if (i + 1 < batches.Length)
+            {
+                SendMessageTimeoutW(target, 0x0000 /* WM_NULL */, 0, 0, 0x0002 /* SMTO_ABORTIFHUNG */, 20, out _);
+                Thread.Sleep(4);
+            }
         }
     }
 
@@ -544,4 +574,5 @@ internal static class InputDriver
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
 }
