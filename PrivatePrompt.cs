@@ -19,6 +19,7 @@ internal sealed class PrivatePrompt : Window
         WindowPrivacy.Protect(this);
         Topmost = true;
         Background = Brushes.Transparent;
+        SetResourceReference(ForegroundProperty, "Ink");
         Width = 345;
         SizeToContent = SizeToContent.Height;
 
@@ -43,8 +44,7 @@ internal sealed class PrivatePrompt : Window
         stack.Children.Add(actions);
         Content = new Border
         {
-            Background = Brushes.White, Padding = new Thickness(18), CornerRadius = new CornerRadius(17),
-            BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromRgb(193,183,255)),
+            Style = (Style)FindResource("DialogFrame"),
             Child = stack
         };
     }

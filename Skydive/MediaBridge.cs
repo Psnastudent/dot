@@ -200,7 +200,7 @@ internal static class MediaBridge
         CancellationToken ct)
     {
         _ = overlay?.Dispatcher.BeginInvoke(() => overlay.ShowTarget(btn.Bounds, "Play"));
-        if (UiInspector.TryInvokeControl(hwnd, btn))
+        if (UiInspector.TryInvokeControl(hwnd, btn, ct))
             return true;
 
         int x = btn.Bounds.X + btn.Bounds.Width / 2;
@@ -210,7 +210,9 @@ internal static class MediaBridge
             stepAsidePanel?.Invoke();
             await Task.Delay(150, ct).ConfigureAwait(false);
         }
-        InputDriver.ClickAt(x, y, hwnd);
+        ct.ThrowIfCancellationRequested();
+        if (!UiInspector.VerifyTargetStillPresent(hwnd, btn, out _)) return false;
+        InputDriver.ClickAt(x, y, hwnd, expectedControl: btn, cancellationToken: ct);
         return true;
     }
 

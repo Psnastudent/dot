@@ -49,11 +49,11 @@
         </Ellipse.Fill>
       </Ellipse>
     </Grid>
-    <Ellipse x:Name="Unread" Visibility="Collapsed" Fill="#33D3A3" Stroke="White" StrokeThickness="2"
+    <Ellipse x:Name="Unread" Visibility="Collapsed" Fill="{DynamicResource Success}" Stroke="{DynamicResource Card}" StrokeThickness="2"
       Width="14" Height="14" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,8,0"/>
     <Border x:Name="WakeBadge" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-            CornerRadius="7" Background="#126B55" Padding="5,1" IsHitTestVisible="False">
-      <TextBlock Text="Listening" FontFamily="Segoe UI" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
+            CornerRadius="7" Background="{DynamicResource SuccessWash}" Padding="5,1" IsHitTestVisible="False">
+      <TextBlock Text="Listening" FontFamily="Segoe UI" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource Success}"/>
     </Border>
   </Grid>
 </Window>

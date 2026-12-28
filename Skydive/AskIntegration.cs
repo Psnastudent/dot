@@ -3,7 +3,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Dot.Capture;
 
 namespace Dot;
@@ -100,9 +99,6 @@ public partial class PanelWindow
     void HighlightAssistant(Button chosen)
     {
         foreach (var button in new[] { AskLocal, AskGPT, AskGemini, AskClaude })
-        {
-            button.Background = button == chosen ? Brushes.White : Brushes.Transparent;
-            button.Foreground = Paint(button == chosen ? "Violet" : "Secondary");
-        }
+            SetSegment(button, button == chosen);
     }
 }

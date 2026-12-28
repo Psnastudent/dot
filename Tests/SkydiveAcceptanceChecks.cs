@@ -81,6 +81,8 @@ internal static class SkydiveAcceptanceChecks
             var logs = new List<(string Who, string Text)>();
             engine.StateChanged += (st, detail) => states.Add((st, detail));
             engine.LogEntry += (who, txt) => logs.Add((who, txt));
+            engine.ReviewSteps = (_, _) => Task.FromResult(true);
+            engine.ResolveClose = action => new AppWindow(1, action.Target, "Synthetic document", 123);
 
             // 4a. Multi-step JSON plan executes safe steps and pauses before CloseApp confirmation
             handler.NextContent = """
@@ -115,6 +117,194 @@ internal static class SkydiveAcceptanceChecks
             engine.StopAll();
             Check(engine.PendingAction == null && engine.AskWatchedWindow == null && engine.State == SkydiveState.Idle,
                 "StopAll clears confirming state and Watch handler together");
+
+            // 5. Parser & Tanglish precision (leading pause commas & multi-word artist + songs)
+            Check(SkydiveParser.Parse(", scroll down.", false, false) is { Intent: SkydiveIntent.Scroll, Amount: < 0 },
+                "leading Whisper pause comma still parses Scroll");
+            Check(SkydiveParser.Parse("Open, Chrome.", false, false) is { Intent: SkydiveIntent.OpenApp, Target: "Chrome" },
+                "Whisper comma after open verb still parses Chrome");
+            Check(SkydiveParser.Parse("Play Pradeep Kumar songs", false, false) is { Intent: SkydiveIntent.PlaySpotify, Text: "Pradeep Kumar" },
+                "Play <artist> songs routes to Spotify track/artist search instead of generic media_play");
+            Check(SkydiveParser.Parse("play song", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" },
+                "bare 'play song' still uses generic media_play");
+
+            // 6. Uncertainty clarification on ambiguous/partial controls
+            var uiSnap = new ScreenSnapshot(100, "notepad", "Editor", false, new Rectangle(0, 0, 800, 600),
+            [
+                new ScreenTarget("Save As", "Button", new Rectangle(20, 20, 90, 28), "UIA"),
+                new ScreenTarget("Save Copy", "Button", new Rectangle(120, 20, 90, 28), "UIA")
+            ], "Save As Save Copy", []);
+            Check(UiInspector.FindActionTarget(uiSnap, "Save") == null &&
+                  UiInspector.FindSimilarControls(uiSnap, "Save").Length == 2,
+                "ambiguous controls return structured options instead of guessing");
+
+            // 7. Pointer movement user-takeover + active window switch halt multi-step desktop loop + ObserveAfterStepAsync verifying phase
+            (int X, int Y) pointer = (100, 100);
+            nint fgWindow = 1000;
+            int execCount = 0;
+            engine.ReadPointer = () => pointer;
+            engine.ReadForeground = () => fgWindow;
+            engine.StepActionOverride = (act, _) =>
+            {
+                execCount++;
+                // Simulate user moving pointer away after step 1 completes
+                if (execCount == 1) pointer = (320, 320);
+                return Task.FromResult("ok:" + act.Intent);
+            };
+            logs.Clear();
+            states.Clear();
+            handler.NextContent = """
+                {
+                  "steps": [
+                    { "intent": "press_key", "target": "enter" },
+                    { "intent": "type_text", "text": "after takeover" }
+                  ]
+                }
+                """;
+            string? planText = null;
+            engine.ReviewSteps = (text, _) => { planText = text; return Task.FromResult(false); };
+            engine.SimulateUtteranceAsync("press enter then type after takeover").GetAwaiter().GetResult();
+            Check(execCount == 0 && planText?.Contains("after takeover") == true, "cancelled plan shows typed payload and runs nothing");
+            engine.ReviewSteps = (_, _) => { fgWindow = 1111; return Task.FromResult(true); };
+            try
+            {
+                engine.SimulateUtteranceAsync("press enter then type after takeover").GetAwaiter().GetResult();
+                throw new Exception("changed start accepted");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("starting window changed")) { }
+            Check(execCount == 0, "focus loss in plan preview halts before the first step");
+            fgWindow = 1000;
+            engine.ReviewSteps = (_, _) => Task.FromResult(true);
+            string? takeoverMsg = null;
+            try { engine.SimulateUtteranceAsync("press enter then type after takeover").GetAwaiter().GetResult(); }
+            catch (InvalidOperationException ex) { takeoverMsg = ex.Message; }
+            Check(execCount == 1 && takeoverMsg != null && takeoverMsg.Contains("pointer moved", StringComparison.OrdinalIgnoreCase),
+                "pointer takeover halts step 2 before acting");
+            Check(states.Any(s => s.State == SkydiveState.Acting && s.Detail.Contains("verifying", StringComparison.OrdinalIgnoreCase)),
+                "emits post-action verifying HUD status");
+
+            // Active focus switch between desktop steps stops step 2 without running it
+            pointer = (100, 100);
+            fgWindow = 1000;
+            execCount = 0;
+            engine.StepActionOverride = (act, _) =>
+            {
+                execCount++;
+                if (execCount == 1) fgWindow = 2000; // unexpected window stole focus
+                return Task.FromResult("ok:" + act.Intent);
+            };
+            logs.Clear();
+            string? focusMsg = null;
+            try { engine.SimulateUtteranceAsync("press enter then type when focus switches").GetAwaiter().GetResult(); }
+            catch (InvalidOperationException ex) { focusMsg = ex.Message; }
+            Check(execCount == 1 && focusMsg != null && focusMsg.Contains("focus switched", StringComparison.OrdinalIgnoreCase),
+                "unexpected foreground window change halts step 2 cleanly");
+
+            // Normal multi-step OpenApp -> ClickTarget completes with ObserveAfterStepAsync
+            pointer = (100, 100);
+            fgWindow = 3000;
+            execCount = 0;
+            engine.StepActionOverride = (act, _) =>
+            {
+                execCount++;
+                return Task.FromResult("done:" + act.Intent);
+            };
+            logs.Clear();
+            handler.NextContent = """
+                {
+                  "steps": [
+                    { "intent": "open_app", "target": "Notepad" },
+                    { "intent": "click_target", "target": "Save" }
+                  ]
+                }
+                """;
+            engine.SimulateUtteranceAsync("open Notepad and click Save").GetAwaiter().GetResult();
+            Check(execCount == 2 && engine.State == SkydiveState.Idle &&
+                  logs.Any(l => l.Text.Contains("done:ClickTarget")),
+                "multi-step observe -> act -> verify -> continue completes cleanly");
+
+            // 8. BUADive-inspired mid-flight voice steering, HUD notch phases, trace store, and voice switch back to Commands
+            var hudWatch = SkydiveHud.FormatStatus(SkydiveState.Thinking, "Checking the active window locally…");
+            var hudChatPaused = SkydiveHud.FormatStatus(SkydiveState.Idle, "Chat mode paused commands — say “command mode”.");
+            Check(hudWatch.Title == "Watching…" && hudChatPaused.Title == "Chat Only · Paused",
+                "HUD notch distinguishes Watching and Chat-only paused states");
+
+            engine.Trace.Clear();
+            bool steerQueued = false;
+            execCount = 0;
+            logs.Clear();
+            engine.StepActionOverride = (act, _) =>
+            {
+                execCount++;
+                if (execCount == 1 && !steerQueued)
+                {
+                    steerQueued = true;
+                    engine.RunTypedCommandAsync("scroll down").GetAwaiter().GetResult();
+                }
+                return Task.FromResult("done:" + act.Intent);
+            };
+            handler.NextContent = """
+                {
+                  "steps": [
+                    { "intent": "open_app", "target": "Notepad" },
+                    { "intent": "click_target", "target": "Save" }
+                  ]
+                }
+                """;
+            engine.SimulateUtteranceAsync("open Notepad and click Save").GetAwaiter().GetResult();
+            Check(execCount == 2 &&
+                  logs.Any(l => l.Text.Contains("Redirected by your voice: scroll down", StringComparison.Ordinal)) &&
+                  logs.Any(l => l.Text.Contains("done:Scroll", StringComparison.Ordinal)) &&
+                  !logs.Any(l => l.Text.Contains("done:ClickTarget", StringComparison.Ordinal)) &&
+                  engine.Trace.Snapshot().Any(t => t.Step == "steer mid-task") &&
+                  engine.Trace.FormatMarkdown().Contains("steer mid-task"),
+                "mid-flight steering redirects remaining step safely and records execution trace");
+
+            bool? modeEvent = null;
+            engine.ConversationModeChanged += m => modeEvent = m;
+            Check(engine.SetConversation(true, Dot.Assistant.ConversationLanguage.Auto), "enter conversation mode");
+            engine.SimulateUtteranceAsync("command mode").GetAwaiter().GetResult();
+            Check(!engine.ConversationMode && modeEvent == false, "hands-free 'command mode' exits Chat-only mode");
+
+            engine.StepActionOverride = null;
+            // Guide mode pauses cleanly if sensitive window or unsafe, and parses cleanly
+            Check(SkydiveParser.Parse("where is Save button", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "Save" },
+                "guide mode parses button location query");
+
+            // Scoped user folder file workflow finds readable files and reports NTFS Access Denied without bypassing
+            string docDir = Path.Combine(root, "docs-fixture");
+            Directory.CreateDirectory(docDir);
+            string okFile = Path.Combine(docDir, "budget-2026.txt");
+            string blockedFile = Path.Combine(docDir, "budget-denied.txt");
+            File.WriteAllText(okFile, "Q4 budget approved");
+            File.WriteAllText(blockedFile, "restricted");
+            var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+            var denyRule = new System.Security.AccessControl.FileSystemAccessRule(
+                sid, System.Security.AccessControl.FileSystemRights.ReadData, System.Security.AccessControl.AccessControlType.Deny);
+            var sec = new FileInfo(blockedFile).GetAccessControl();
+            sec.AddAccessRule(denyRule);
+            new FileInfo(blockedFile).SetAccessControl(sec);
+            try
+            {
+                engine.ResolveUserFolderPath = _ => docDir;
+                logs.Clear();
+                engine.SimulateUtteranceAsync("find budget in documents").GetAwaiter().GetResult();
+                Check(logs.Any(l => l.Who == "Skydive" &&
+                          l.Text.Contains("budget-2026.txt") &&
+                          l.Text.Contains("Access denied") &&
+                          l.Text.Contains("budget-denied.txt")),
+                    "FindFiles lists accessible matches and explicitly reports OS denied files");
+            }
+            finally
+            {
+                engine.ResolveUserFolderPath = null;
+                var secReset = new FileInfo(blockedFile).GetAccessControl();
+                secReset.RemoveAccessRule(denyRule);
+                new FileInfo(blockedFile).SetAccessControl(secReset);
+            }
+
+            engine.ReadPointer = null;
+            engine.ReadForeground = null;
         }
         finally
         {

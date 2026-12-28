@@ -18,7 +18,16 @@ using Windows.Storage.Streams;
 
 namespace Dot.Skydive;
 
-internal sealed record ScreenTarget(string Label, string Role, Rectangle Bounds, string Source);
+// An observation lasts only for the current action. Keep monitor identity out
+// of prompts and logs. A matching rectangle can belong to a different display
+// after docking, a resolution change, or a per-monitor scale adjustment.
+internal sealed record TargetDisplay(nint Monitor, string Device, Rectangle Bounds, uint DpiX, uint DpiY);
+
+internal sealed record ScreenTarget(string Label, string Role, Rectangle Bounds, string Source,
+    string RuntimeId = "", bool UnsafeMetadata = false)
+{
+    internal TargetDisplay? Display { get; init; }
+}
 
 internal sealed record ScreenSnapshot(
     nint WindowHandle,
@@ -34,9 +43,11 @@ internal sealed record ScreenSnapshot(
 /// <summary>Fast i3-compatible screen understanding via Windows UI Automation + Windows OCR bounding boxes.</summary>
 internal static class UiInspector
 {
-    internal static bool IsFresh(ScreenSnapshot snap, TimeSpan? maxAge = null) =>
-        snap.CapturedAt != default &&
-        DateTimeOffset.UtcNow - snap.CapturedAt <= (maxAge ?? TimeSpan.FromMilliseconds(1500));
+    internal static bool IsFresh(ScreenSnapshot snap, TimeSpan? maxAge = null)
+    {
+        var age = DateTimeOffset.UtcNow - snap.CapturedAt;
+        return age >= TimeSpan.Zero && age <= (maxAge ?? TimeSpan.FromMilliseconds(1500));
+    }
 
     internal static async Task<ScreenSnapshot> CaptureAsync(nint targetHwnd, CancellationToken ct)
     {
@@ -97,8 +108,7 @@ internal static class UiInspector
         return new ScreenSnapshot(targetHwnd, procName, title, false, bounds, controls, ocrText, ocrWords, DateTimeOffset.UtcNow);
     }
 
-    // For a user's click/open command, require a unique location. Duplicate representations
-    // of one control are common in UIA. OCR can contribute only exact, adjacent words.
+    // Discovery only. OCR can suggest a label for the user, but is never executable.
     internal static ScreenTarget? FindActionTarget(ScreenSnapshot snap, string query, bool exactOnly = false)
     {
         if (snap.IsSensitive || string.IsNullOrWhiteSpace(query)) return null;
@@ -264,6 +274,30 @@ internal static class UiInspector
         return bestScore >= 35 ? best : null;
     }
 
+    internal static string[] FindSimilarControls(ScreenSnapshot snap, string query, int max = 4)
+    {
+        if (snap.IsSensitive || string.IsNullOrWhiteSpace(query) || max <= 0) return [];
+        string needle = query.Trim();
+        var scored = new List<(string Label, int Score)>();
+        foreach (var ctrl in snap.Controls.Concat(snap.OcrWords))
+        {
+            if (ctrl.Bounds.Width <= 1 || ctrl.Bounds.Height <= 1 || string.IsNullOrWhiteSpace(ctrl.Label)) continue;
+            string label = ctrl.Label.Trim();
+            int s = 0;
+            if (label.Equals(needle, StringComparison.OrdinalIgnoreCase)) s = 100;
+            else if (label.StartsWith(needle, StringComparison.OrdinalIgnoreCase)) s = 75;
+            else if (label.Contains(needle, StringComparison.OrdinalIgnoreCase)) s = 55;
+            else s = FuzzyTokenScore(label, needle);
+            if (s >= 35) scored.Add((label, s));
+        }
+        return scored
+            .OrderByDescending(x => x.Score)
+            .Select(x => x.Label)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(max)
+            .ToArray();
+    }
+
     internal static int FuzzyTokenScore(string candidateLabel, string query)
     {
         if (string.IsNullOrWhiteSpace(candidateLabel) || string.IsNullOrWhiteSpace(query)) return 0;
@@ -346,73 +380,92 @@ internal static class UiInspector
         return prev[b.Length] <= maxDist;
     }
 
+    internal static bool VerifiedControl(ScreenTarget expected, ScreenTarget observed, string processName) =>
+        expected.Source == "UIA" && expected == observed && !observed.UnsafeMetadata &&
+        !string.IsNullOrWhiteSpace(observed.RuntimeId) &&
+        observed.Bounds.Width >= 4 && observed.Bounds.Height >= 4 &&
+        observed.Role is "Button" or "MenuItem" or "TabItem" or "ListItem" or "Hyperlink" or "Edit" &&
+        ActionPolicy.IsKnownNavigation(observed.Label, processName);
+
     internal static bool VerifyTargetStillPresent(nint hwnd, ScreenTarget target, out Rectangle refreshedBounds)
     {
-        refreshedBounds = target.Bounds;
-        if (hwnd == 0) return false;
-        if (target.Source != "UIA")
-            return target.Bounds.Width > 1 && target.Bounds.Height > 1;
-        try
-        {
-            using var _ = new ScreenPicker.PhysicalPixels();
-            var root = AutomationElement.FromHandle(hwnd);
-            if (root == null) return false;
-            var cond = new AndCondition(
-                new PropertyCondition(AutomationElement.NameProperty, target.Label),
-                BuildInteractiveCondition());
-            var matches = root.FindAll(TreeScope.Descendants, cond);
-            foreach (AutomationElement el in matches)
-            {
-                try
-                {
-                    if (el.Current.IsOffscreen) continue;
-                    var rect = el.Current.BoundingRectangle;
-                    if (!rect.IsEmpty && rect.Width >= 4 && rect.Height >= 4 &&
-                        Math.Abs(rect.X - target.Bounds.X) <= 24 && Math.Abs(rect.Y - target.Bounds.Y) <= 24)
-                    {
-                        refreshedBounds = new Rectangle((int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height);
-                        return true;
-                    }
-                }
-                catch { /* try next */ }
-            }
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
+        bool verified = ResolveControl(hwnd, target) != null;
+        refreshedBounds = verified ? target.Bounds : Rectangle.Empty;
+        return verified;
     }
 
-    internal static bool TryInvokeControl(nint hwnd, ScreenTarget target)
+    // Use the actual hit point for straddling windows. Cache the expensive
+    // per-monitor queries only during one bounded crawl, never during dispatch.
+    private static TargetDisplay? DisplayFor(Rectangle bounds, Dictionary<nint, TargetDisplay>? displays = null)
     {
-        if (hwnd == 0 || target.Source != "UIA") return false;
+        var center = new Point(checked(bounds.X + bounds.Width / 2), checked(bounds.Y + bounds.Height / 2));
+        nint monitor = MonitorFromPoint(center, 0 /* MONITOR_DEFAULTTONULL */);
+        if (monitor == 0) return null;
+        if (displays != null && displays.TryGetValue(monitor, out var cached)) return cached;
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfoW(monitor, ref info) || string.IsNullOrEmpty(info.Device) ||
+            GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, out uint x, out uint y) != 0 || x == 0 || y == 0)
+            return null;
+        var r = info.Monitor;
+        var area = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+        if (!area.Contains(center)) return null;
+        var display = new TargetDisplay(monitor, info.Device, area, x, y);
+        if (displays != null) displays[monitor] = display;
+        return display;
+    }
+
+    internal static bool SameDisplay(ScreenTarget target)
+    {
         try
         {
             using var _ = new ScreenPicker.PhysicalPixels();
-            var root = AutomationElement.FromHandle(hwnd);
-            if (root == null) return false;
-            var cond = new AndCondition(
-                new PropertyCondition(AutomationElement.NameProperty, target.Label),
-                BuildInteractiveCondition());
-            var matches = root.FindAll(TreeScope.Descendants, cond);
-            foreach (AutomationElement el in matches)
-            {
-                try
-                {
-                    var rect = el.Current.BoundingRectangle;
-                    if (!rect.IsEmpty && Math.Abs(rect.X - target.Bounds.X) <= 12 && Math.Abs(rect.Y - target.Bounds.Y) <= 12 &&
-                        el.TryGetCurrentPattern(InvokePattern.Pattern, out object? pattern) && pattern is InvokePattern inv)
-                    {
-                        inv.Invoke();
-                        return true;
-                    }
-                }
-                catch { /* try next */ }
-            }
+            return target.Display != null && target.Display == DisplayFor(target.Bounds);
         }
-        catch { /* fallback to mouse click */ }
-        return false;
+        catch { return false; }
+    }
+
+    // Hit-test in physical screen pixels, including negative coordinates. A
+    // matching name somewhere else in the tree is insufficient when a button
+    // has moved, changed meaning, become covered or switched monitors.
+    private static AutomationElement? ResolveControl(nint hwnd, ScreenTarget target)
+    {
+        if (hwnd == 0 || target.Source != "UIA" || target.UnsafeMetadata || target.Display == null ||
+            string.IsNullOrWhiteSpace(target.RuntimeId) || !InputDriver.SameWindow(hwnd, GetForegroundWindow()))
+            return null;
+        try
+        {
+            using var _ = new ScreenPicker.PhysicalPixels();
+            var box = target.Bounds;
+            var center = new Point(checked(box.Left + box.Width / 2), checked(box.Top + box.Height / 2));
+            if (GetAncestor(WindowFromPoint(center), 2 /* GA_ROOT */) != hwnd ||
+                GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid == 0 || pid == Environment.ProcessId)
+                return null;
+            using var process = Process.GetProcessById((int)pid);
+            var hit = AutomationElement.FromPoint(new System.Windows.Point(center.X, center.Y));
+            // A text child is permitted only if it repeats the exact button label.
+            if (hit?.Current.ControlType == ControlType.Text && hit.Current.Name == target.Label)
+                hit = TreeWalker.ControlViewWalker.GetParent(hit);
+            if (hit == null || DescribeControl(hit, cached: false) is not { } current ||
+                !VerifiedControl(target, current, process.ProcessName) ||
+                GetAncestor(WindowFromPoint(center), 2) != hwnd || GetForegroundWindow() != hwnd) return null;
+            return hit;
+        }
+        catch { return null; } // Missing UIA metadata, inaccessible or replaced window.
+    }
+
+    internal static bool TryInvokeControl(nint hwnd, ScreenTarget target, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var hit = ResolveControl(hwnd, target);
+        if (hit == null || !hit.TryGetCurrentPattern(InvokePattern.Pattern, out var pattern) ||
+            pattern is not InvokePattern invoke) return false;
+        InputDriver.EnsureSafeTarget(hwnd);
+        if (ResolveControl(hwnd, target) == null)
+            throw new InvalidOperationException("The control changed. Check the window and try again.");
+        ct.ThrowIfCancellationRequested();
+        // Invocation failures are ambiguous. Never retry a possibly completed operation with a mouse click.
+        invoke.Invoke();
+        return true;
     }
 
     internal static string SummarizeForModel(ScreenSnapshot snap)
@@ -427,9 +480,9 @@ internal static class UiInspector
         {
             sb.Append("\nVisible controls: ");
             var items = snap.Controls
-                .Select(c => $"{c.Role}:{c.Label}")
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(22);
+                .DistinctBy(c => (c.Role, c.Label.ToLowerInvariant()))
+                .Take(22)
+                .Select((c, i) => $"[e{i + 1}] {c.Role}:{c.Label}");
             sb.Append(string.Join(", ", items));
         }
         if (!string.IsNullOrWhiteSpace(snap.OcrText))
@@ -453,7 +506,27 @@ internal static class UiInspector
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton),
         new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox));
 
-    private static IReadOnlyList<ScreenTarget> CrawlControls(nint hwnd)
+    private static ScreenTarget? DescribeControl(AutomationElement element, bool cached,
+        Dictionary<nint, TargetDisplay>? displays = null)
+    {
+        var info = cached ? element.Cached : element.Current;
+        if (info.IsOffscreen || info.IsPassword) return null;
+        var rect = info.BoundingRectangle;
+        string name = (info.Name ?? "").Trim();
+        if (rect.IsEmpty || rect.Width < 4 || rect.Height < 4 || name.Length is 0 or > 120) return null;
+        var bounds = new Rectangle((int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height);
+        string role = info.ControlType.ProgrammaticName.Replace("ControlType.", "");
+        bool blocked = !info.IsEnabled || ActionPolicy.UnsafeDescriptor(info.AutomationId) ||
+            ActionPolicy.UnsafeDescriptor(info.HelpText);
+        // Keep only an ephemeral identity and a safety flag. Text from help and
+        // automation IDs must not be added to logs, prompts or transcripts.
+        return new ScreenTarget(name, role, bounds, "UIA", string.Join(".", element.GetRuntimeId()), blocked)
+        {
+            Display = DisplayFor(bounds, displays)
+        };
+    }
+
+    internal static IReadOnlyList<ScreenTarget> CrawlControls(nint hwnd)
     {
         var results = new List<ScreenTarget>(48);
         try
@@ -467,27 +540,36 @@ internal static class UiInspector
             cache.Add(AutomationElement.ControlTypeProperty);
             cache.Add(AutomationElement.BoundingRectangleProperty);
             cache.Add(AutomationElement.IsOffscreenProperty);
+            cache.Add(AutomationElement.IsPasswordProperty);
+            cache.Add(AutomationElement.IsEnabledProperty);
+            cache.Add(AutomationElement.AutomationIdProperty);
+            cache.Add(AutomationElement.HelpTextProperty);
 
-            using (cache.Activate())
+            var displays = new Dictionary<nint, TargetDisplay>();
+            void ReadTree()
             {
-                var found = root.FindAll(TreeScope.Descendants, BuildInteractiveCondition());
-                foreach (AutomationElement child in found)
+                using (cache.Activate())
                 {
-                    try
+                    var found = root.FindAll(TreeScope.Descendants, BuildInteractiveCondition());
+                    foreach (AutomationElement child in found)
                     {
-                        if (child.Cached.IsOffscreen) continue;
-                        var rect = child.Cached.BoundingRectangle;
-                        string name = (child.Cached.Name ?? "").Trim();
-                        if (!rect.IsEmpty && rect.Width >= 4 && rect.Height >= 4 && name.Length is > 0 and <= 120)
+                        try
                         {
-                            var bounds = new Rectangle((int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height);
-                            string role = child.Cached.ControlType.ProgrammaticName.Replace("ControlType.", "");
-                            results.Add(new ScreenTarget(name, role, bounds, "UIA"));
+                            if (DescribeControl(child, cached: true, displays) is not { } target) continue;
+                            results.Add(target);
                             if (results.Count >= 120) break;
                         }
+                        catch { /* transient UIA tree change */ }
                     }
-                    catch { /* transient UIA tree change */ }
                 }
+            }
+
+            ReadTree();
+            if (results.Count == 0 && IsChromiumHost(hwnd))
+            {
+                // Bounded BUADive-style top-level Chromium UIA wake (40ms timeout), intentionally NOT waking RenderWidget web contents.
+                WakeOuterChromiumHost(hwnd);
+                ReadTree();
             }
         }
         catch { /* window closed or denied UIA */ }
@@ -565,9 +647,40 @@ internal static class UiInspector
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public NativeRect Monitor, Work;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string? Device;
+    }
+
+    [DllImport("user32.dll")] private static extern nint MonitorFromPoint(Point point, uint flags);
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(nint monitor, int kind, out uint dpiX, out uint dpiY);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point pt);
+    [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint hwnd, StringBuilder text, int maxCount);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out NativeRect rect);
+    private static bool IsChromiumHost(nint hwnd)
+    {
+        var sb = new StringBuilder(128);
+        return GetClassNameW(hwnd, sb, sb.Capacity) > 0 &&
+            sb.ToString().Contains("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void WakeOuterChromiumHost(nint hwnd)
+    {
+        const uint wmGetObject = 0x003D;
+        const uint smtoAbortIfHung = 0x0002;
+        const nint objIdClient = -4;
+        SendMessageTimeoutW(hwnd, wmGetObject, 0, objIdClient, smtoAbortIfHung, 40, out _);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, StringBuilder name, int maxCount);
+    [DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attr, out NativeRect rect, int cbSize);
 }

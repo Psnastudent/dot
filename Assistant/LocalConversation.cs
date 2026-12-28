@@ -31,6 +31,8 @@ internal sealed class LocalConversation(int contextLimit = 1800)
             history.RemoveRange(0, 2);
     }
 
+    internal IReadOnlyList<(string Role, string Content)> RecentTurns() => history.ToList();
+
     internal List<(string Role, string Content)> Turns(string user)
     {
         var turns = history.ToList();
@@ -108,11 +110,12 @@ internal sealed class LocalConversation(int contextLimit = 1800)
         return null;
     }
 
-    internal async Task<string> ReplyAsync(LocalAi ai, string model, string user, ConversationLanguage language, CancellationToken ct)
+    internal async Task<string> ReplyAsync(LocalAi ai, string model, string user, ConversationLanguage language, CancellationToken ct,
+        IProgress<string>? progress = null, string memory = "")
     {
         string system = "You are Dot, an offline conversation partner. Reply only in plain text. You cannot see the screen, run tools or perform actions. Never claim you did." +
-            Instructions(user, language);
-        string response = await ai.ChatAsync(model, system, Turns(user), ct, maxReplyTokens: 192).ConfigureAwait(false);
+            Instructions(user, language) + memory;
+        string response = await ai.ChatAsync(model, system, Turns(user), ct, progress, maxReplyTokens: 192).ConfigureAwait(false);
         return response.Trim();
     }
 }

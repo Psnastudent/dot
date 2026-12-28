@@ -1,97 +1,154 @@
 <UserControl x:Class="Dot.Skydive.SkydiveView"
-             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <DockPanel>
-    <!-- Keep the indicator and controls visible while scrolling the Skydive tab. -->
-    <Border DockPanel.Dock="Top" CornerRadius="12" Background="{StaticResource Wash}" Padding="10,7" Margin="0,0,5,8">
-      <DockPanel>
-        <Button x:Name="WatchStop" DockPanel.Dock="Right" Content="Stop" AutomationProperties.Name="Stop watching"
-                Click="StopWatchClicked" Visibility="Collapsed" Background="White" Padding="9,5" Margin="6,0,0,0"/>
-        <Button x:Name="WatchToggle" DockPanel.Dock="Right" Content="Watch window" Click="ToggleWatchClicked"
-                Background="White" Foreground="{StaticResource Violet}" Padding="10,5" Margin="5,0,0,0"/>
-        <TextBlock DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE7F4;"
-                   Foreground="{StaticResource Violet}" VerticalAlignment="Center" Margin="0,0,7,0" FontSize="15"/>
-        <TextBlock x:Name="WatchStatus" Text="Watch off · local only" AutomationProperties.LiveSetting="Polite"
-                   Foreground="{StaticResource Violet}" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-      </DockPanel>
-    </Border>
-  <ScrollViewer x:Name="SkydiveScroll" VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="0,0,5,4">
-      <!-- Live Voice Control Card -->
-      <Border Style="{StaticResource Box}">
-        <StackPanel>
-          <DockPanel Margin="0,0,0,8">
-            <Button x:Name="HudButton" DockPanel.Dock="Right" Content="Live HUD" Click="ToggleHud" Padding="9,5" Margin="6,0,0,0" Background="White"/>
-            <Button x:Name="StopButton" DockPanel.Dock="Right" Content="Stop" Click="StopClicked" Padding="9,5" Background="White"/>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock Text="Skydive" Style="{StaticResource Heading}" FontSize="17" VerticalAlignment="Center"/>
-              <Border x:Name="StatePill" CornerRadius="9" Background="{StaticResource Wash}" Padding="8,3" Margin="8,0,0,0" VerticalAlignment="Center">
-                <TextBlock x:Name="StateBadgeText" Text="Ready" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Violet}"/>
-              </Border>
-            </StackPanel>
-          </DockPanel>
-          <TextBlock x:Name="StatusLine" Style="{StaticResource Muted}" Text="Try Test voice to see what I hear. No commands will run." Margin="0,0,0,9"/>
-
-          <DockPanel Margin="0,0,0,8">
-            <Button x:Name="MicButton" Style="{StaticResource Solid}" Content="Talk (Ctrl+Alt+V)" Click="MicClicked" DockPanel.Dock="Left" Padding="14,8"/>
-            <Button x:Name="TestMicButton" Content="Test voice" Click="TestMicClicked" DockPanel.Dock="Left" Margin="6,0,0,0" Padding="10,8" Background="White"
-                    AutomationProperties.HelpText="Test one phrase locally. No actions will run."/>
-            <Border Background="#E8E7F7" CornerRadius="4" Height="7" Margin="10,0,0,0" VerticalAlignment="Center">
-              <Border Background="{StaticResource Violet}" CornerRadius="4" RenderTransformOrigin="0,0.5">
-                <Border.RenderTransform>
-                  <ScaleTransform x:Name="MicLevelBar" ScaleX="0"/>
-                </Border.RenderTransform>
-              </Border>
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:s="clr-namespace:Dot.Skydive"
+    xmlns:draw="clr-namespace:Dot.Skydive.Drawing"
+    Foreground="{DynamicResource Ink}" ContextMenu="{x:Null}">
+  <UserControl.Resources>
+    <Style x:Key="Chip" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="10,7"/>
+    </Style>
+    <Style x:Key="CompactInput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="Padding" Value="9,6"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="ContextMenu" Value="{x:Null}"/>
+    </Style>
+    <Style TargetType="ListBoxItem" x:Key="Pill">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border Name="Frame" CornerRadius="7" Padding="5,5" Background="Transparent">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
             </Border>
-          </DockPanel>
-
-          <Grid Margin="0,2,0,0">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
-              <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBox x:Name="CommandInput" MaxLength="800" KeyDown="CommandKeyDown" TextChanged="CommandInputChanged" AutomationProperties.Name="Skydive command"/>
-            <TextBlock x:Name="CommandHint" Text="Try “open Chrome”" Foreground="#838295" VerticalAlignment="Center" Margin="11,0,8,0" IsHitTestVisible="False" FontSize="12.5"/>
-            <Button x:Name="RunCommandButton" Grid.Column="1" Content="Run" Click="RunTyped" Margin="6,0,0,0" Padding="13,7" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}"/>
-          </Grid>
-
-          <TextBox x:Name="WatchAnswer" AutomationProperties.Name="Local screen answer" AutomationProperties.LiveSetting="Polite"
-                   Visibility="Collapsed" IsReadOnly="True" IsUndoEnabled="False" ContextMenu="{x:Null}"
-                   MaxHeight="150" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" Margin="0,9,0,0"/>
-
-          <Border Background="White" CornerRadius="10" Padding="9,7" Margin="0,9,0,0">
-            <StackPanel>
-              <ComboBox x:Name="WhisperModelPicker" SelectionChanged="WhisperModelChanged" Margin="0,0,0,6" DisplayMemberPath="DisplayName" SelectedValuePath="FileName" AutomationProperties.Name="Whisper voice model"/>
-              <DockPanel>
-                <Button x:Name="DownloadWhisperButton" DockPanel.Dock="Right" Content="Download (59 MB)" Click="DownloadWhisperClicked" Padding="9,5" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}"/>
-                <TextBlock x:Name="WhisperStatusText" Style="{StaticResource Muted}" VerticalAlignment="Center" Text="Whisper Base (EN) voice model"/>
-              </DockPanel>
-              <ProgressBar x:Name="WhisperProgress" Height="5" Margin="0,6,0,0" Minimum="0" Maximum="1" Visibility="Collapsed" Foreground="{StaticResource Violet}"/>
-            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Selected}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="{DynamicResource Secondary}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style TargetType="ListBox" x:Key="Segments">
+      <Setter Property="Background" Value="{DynamicResource Sunken}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBox">
+            <Border Background="{TemplateBinding Background}" CornerRadius="10" Padding="3">
+              <ItemsPresenter/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="ItemContainerStyle" Value="{StaticResource Pill}"/>
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+      <Setter Property="ItemsPanel">
+        <Setter.Value><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+   <DockPanel Margin="1,0">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11">
+      <Button x:Name="OptionsButton" DockPanel.Dock="Right" Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" AutomationProperties.Name="Skydive options" Click="ToggleOptions" Style="{StaticResource Chip}" Margin="5,0,0,0"/>
+      <Button x:Name="StopButton" DockPanel.Dock="Right" Content="Stop" Click="StopClicked" Style="{StaticResource Chip}" Foreground="{DynamicResource Danger}" Background="{DynamicResource DangerWash}" Margin="5,0,0,0"/>
+      <Button x:Name="HudButton" DockPanel.Dock="Right" Content="Mini" Click="ToggleHud" Style="{StaticResource Chip}"/>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="Skydive" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+        <Border CornerRadius="10" Background="{DynamicResource Wash}" Margin="8,0,0,0" Padding="8,3" VerticalAlignment="Center">
+          <TextBlock x:Name="ProviderBadge" Text="Local" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" FontSize="11.5" VerticalAlignment="Center"/>
+        </Border>
+      </StackPanel>
+    </DockPanel>
+    <Grid>
+      <s:LiveNotesView x:Name="NotesPage" Visibility="Collapsed"/>
+      <s:DocumentView x:Name="DocumentsPage" Visibility="Collapsed"/>
+      <s:LocalDeskView x:Name="DeskPage" Visibility="Collapsed"/>
+      <DockPanel x:Name="CanvasPage" Visibility="Collapsed">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+          <Button x:Name="DrawingMic" Content="Voice edit" Click="DrawingMicClicked" DockPanel.Dock="Right" Style="{StaticResource Chip}"/>
+          <TextBlock x:Name="DrawingHint" Text="Select a shape to edit it." TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource Secondary}" FontSize="12"/>
+        </DockPanel>
+        <draw:DrawingView x:Name="Sketch"/>
+      </DockPanel>
+      <DockPanel x:Name="SessionPanel">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+          <Button x:Name="DrawButton" Content="Draw" Click="WorkspaceClicked" Style="{StaticResource Chip}" DockPanel.Dock="Right" Margin="5,0,0,0"/>
+          <Button x:Name="NotesButton" Content="Live notes" Click="WorkspaceClicked" Style="{StaticResource Chip}" DockPanel.Dock="Right" Margin="5,0,0,0"/>
+          <CheckBox x:Name="ConversationModeCheck" Click="ConversationOptionChanged" AutomationProperties.Name="Conversation mode" Cursor="Hand">
+            <CheckBox.Template>
+              <ControlTemplate TargetType="CheckBox">
+                <Border CornerRadius="10" Background="{DynamicResource Sunken}" Padding="3">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="4*"/><ColumnDefinition Width="6*"/></Grid.ColumnDefinitions>
+                    <Border x:Name="Talk" CornerRadius="7"><TextBlock x:Name="TalkLabel" Text="Chat only" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Secondary}" FontSize="12" FontWeight="SemiBold"/></Border>
+                    <Border x:Name="Act" Grid.Column="1" CornerRadius="7" Background="{DynamicResource Selected}"><TextBlock x:Name="ActLabel" Text="Commands" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" FontSize="12" FontWeight="SemiBold"/></Border>
+                  </Grid>
+                </Border>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsChecked" Value="True">
+                    <Setter TargetName="Talk" Property="Background" Value="{DynamicResource Selected}"/>
+                    <Setter TargetName="Act" Property="Background" Value="Transparent"/>
+                    <Setter TargetName="TalkLabel" Property="Foreground" Value="{DynamicResource Accent}"/>
+                    <Setter TargetName="ActLabel" Property="Foreground" Value="{DynamicResource Secondary}"/>
+                  </Trigger>
+                </ControlTemplate.Triggers>
+              </ControlTemplate>
+            </CheckBox.Template>
+          </CheckBox>
+        </DockPanel>
+        <ListBox DockPanel.Dock="Top" x:Name="ConversationLanguagePicker" Style="{StaticResource Segments}" SelectionChanged="ConversationOptionChanged"
+                 Visibility="Collapsed" AutomationProperties.Name="Conversation language">
+          <ListBoxItem Content="Auto" Tag="Auto"/>
+          <ListBoxItem Content="தமிழ்" Tag="Tamil"/>
+          <ListBoxItem Content="Tanglish" Tag="Tanglish"/>
+          <ListBoxItem Content="English" Tag="English"/>
+        </ListBox>
+        <DockPanel DockPanel.Dock="Top" x:Name="VisionBar">
+          <Button x:Name="WatchStop" DockPanel.Dock="Right" Content="Stop" AutomationProperties.Name="Stop watching"
+                  Click="StopWatchClicked" Visibility="Collapsed" Style="{StaticResource Chip}" Margin="6,0,0,0"/>
+          <Button x:Name="WatchToggle" DockPanel.Dock="Right" Content="Watch window" Click="ToggleWatchClicked"
+                  Style="{StaticResource Chip}" Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}" Margin="5,0,0,0"/>
+          <TextBlock x:Name="WatchStatus" Text="Watch off · local only" AutomationProperties.LiveSetting="Polite"
+                     Foreground="{DynamicResource Secondary}" FontSize="12" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBox x:Name="CommandInput" MaxLength="800" KeyDown="CommandKeyDown" TextChanged="CommandInputChanged" Style="{StaticResource CompactInput}" Padding="10,7" AutomationProperties.Name="Skydive input"/>
+          <TextBlock x:Name="CommandHint" Text="Try “open Chrome”" Foreground="{DynamicResource Secondary}" VerticalAlignment="Center" Margin="11,0,8,0" IsHitTestVisible="False" FontSize="12"/>
+          <Button x:Name="RunCommandButton" Grid.Column="1" Content="Run" Click="RunTyped" Margin="6,0,0,0" Padding="17,10" Style="{StaticResource Solid}"/>
+        </Grid>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+          <Button x:Name="MicButton" Content="Talk (Ctrl+Alt+V)" Click="MicClicked" DockPanel.Dock="Left" Style="{StaticResource Chip}" Padding="12,8" Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}"/>
+          <Button x:Name="TestMicButton" Content="Test voice" Click="TestMicClicked" DockPanel.Dock="Left" Margin="6,0,0,0" Style="{StaticResource Chip}" AutomationProperties.HelpText="Check your words locally. No actions run."/>
+          <Border Background="{DynamicResource Track}" CornerRadius="3" Height="5" Margin="9,0,0,0" VerticalAlignment="Center">
+            <Border Background="{DynamicResource Primary}" CornerRadius="3" RenderTransformOrigin="0,0.5">
+              <Border.RenderTransform><ScaleTransform x:Name="MicLevelBar" ScaleX="0"/></Border.RenderTransform>
+            </Border>
           </Border>
-
-          <Border Background="White" CornerRadius="10" Padding="9,7" Margin="0,7,0,0">
-            <DockPanel>
-              <ComboBox x:Name="ConversationLanguagePicker" DockPanel.Dock="Right" Width="106" Margin="8,0,0,0"
-                        SelectionChanged="ConversationOptionChanged" Visibility="Collapsed"
-                        AutomationProperties.Name="Conversation language">
-                <ComboBoxItem Content="Auto" Tag="Auto"/>
-                <ComboBoxItem Content="Tamil" Tag="Tamil"/>
-                <ComboBoxItem Content="Tanglish" Tag="Tanglish"/>
-                <ComboBoxItem Content="English" Tag="English"/>
-              </ComboBox>
-              <CheckBox x:Name="ConversationModeCheck" Content="Conversation mode (local Tamil &amp; English chat)"
-                        Click="ConversationOptionChanged" VerticalAlignment="Center"/>
-            </DockPanel>
+        </DockPanel>
+        <ScrollViewer x:Name="SkydiveScroll" VerticalScrollBarVisibility="Auto">
+         <StackPanel>
+          <s:VoicePulse x:Name="Pulse" Height="88" Margin="0,1" Ink="{DynamicResource Ink}"/>
+          <Border x:Name="StateBadge" Background="{DynamicResource Wash}" CornerRadius="12" Padding="11,3" HorizontalAlignment="Center">
+            <TextBlock x:Name="StateBadgeText" Text="Ready" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" AutomationProperties.LiveSetting="Polite"/>
           </Border>
-        </StackPanel>
-      </Border>
-
+          <TextBlock x:Name="StatusLine" Text="Try Test voice to see what I hear. No commands will run." Style="{StaticResource Muted}" TextAlignment="Center" Margin="3,5,3,13"/>
+          <TextBlock x:Name="PreviewLine" Visibility="Collapsed" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" MaxHeight="72" FontSize="13" Margin="0,3,0,6"/>
+          <TextBox x:Name="WatchAnswer" AutomationProperties.Name="Local screen answer" AutomationProperties.LiveSetting="Polite" Style="{StaticResource CompactInput}"
+              Visibility="Collapsed" IsReadOnly="True" IsUndoEnabled="False" MaxHeight="150" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" Margin="0,9,0,0"/>
       <!-- Pending Confirmation Card -->
-      <Border x:Name="PendingCard" Visibility="Collapsed" Background="#FFF6E8" BorderBrush="#E5A84B" BorderThickness="1.2" CornerRadius="14" Padding="13" Margin="0,0,0,12">
+      <Border x:Name="PendingCard" TextElement.Foreground="{DynamicResource Ink}" Visibility="Collapsed" Background="{DynamicResource WarningWash}" BorderBrush="{DynamicResource Warning}" BorderThickness="1.2" CornerRadius="14" Padding="13" Margin="0,0,0,12">
         <StackPanel>
-          <TextBlock x:Name="PendingTitle" Text="Confirm before sending" FontWeight="SemiBold" Foreground="#7A4500" Margin="0,0,0,6"/>
-          <TextBlock x:Name="PendingSummaryText" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Ink}" Margin="0,0,0,10"/>
+          <TextBlock x:Name="PendingTitle" Text="Confirm before sending" FontWeight="SemiBold" Foreground="{DynamicResource Warning}" Margin="0,0,0,6"/>
+          <TextBlock x:Name="PendingSummaryText" TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource Ink}" Margin="0,0,0,10"/>
           <StackPanel x:Name="ChoiceList"/>
           <WrapPanel>
             <Button x:Name="PendingApproveButton" Content="Approve &amp; Send" Style="{StaticResource Solid}" Click="ApprovePendingClicked" Padding="12,6"/>
@@ -100,18 +157,65 @@
         </StackPanel>
       </Border>
 
-      <!-- Transcript / Spoken Answers -->
-      <Border Style="{StaticResource Box}">
+          <Border Background="{DynamicResource Card}" CornerRadius="14" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="11,9">
+            <StackPanel>
+              <DockPanel>
+                <Button Content="Clear" DockPanel.Dock="Right" Click="ClearLogClicked" Style="{StaticResource Chip}" Padding="7,3"/>
+                <Button x:Name="HideTranscript" Content="Hide" DockPanel.Dock="Right" Click="ToggleTranscript" Style="{StaticResource Chip}" Padding="7,3" Margin="0,0,5,0"/>
+                <TextBlock Text="Transcript" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="13"/>
+              </DockPanel>
+              <TextBox x:Name="TranscriptBox" IsReadOnly="True" TextWrapping="Wrap" MinHeight="40" MaxHeight="93" IsUndoEnabled="False"
+                       VerticalScrollBarVisibility="Auto" Style="{StaticResource CompactInput}" FontSize="13" BorderThickness="0" Background="Transparent" Padding="0,6,0,0" VerticalContentAlignment="Top"/>
+            </StackPanel>
+          </Border>
+         </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+      <ScrollViewer x:Name="OptionsPane" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
         <StackPanel>
-          <DockPanel Margin="0,0,0,6">
-            <Button Content="Clear" DockPanel.Dock="Right" Click="ClearLogClicked" Padding="8,4" Background="White"/>
-            <TextBlock Text="Live conversation" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <UniformGrid Rows="1" Margin="0,0,0,9">
+            <Button x:Name="DocumentsButton" Content="Documents" Click="WorkspaceClicked" Style="{StaticResource Chip}" Margin="0,0,4,0"/>
+            <Button x:Name="MemoryButton" Content="Memory" Click="WorkspaceClicked" Style="{StaticResource Chip}" Margin="0,0,4,0"/>
+            <Button x:Name="SortButton" Content="Sort files" Click="WorkspaceClicked" Style="{StaticResource Chip}"/>
+          </UniformGrid>
+          <CheckBox Name="MemoryCheck" Content="Use approved facts in local conversation" Foreground="{DynamicResource Ink}" Margin="0,0,0,8" Click="MemoryToggled"/>
+          <Button x:Name="SaveSummary" Content="Review a summary to remember" Click="SummaryClicked" Style="{StaticResource Chip}" Margin="0,0,0,10"/>
+          <TextBlock FontWeight="SemiBold" Text="Chat provider" Margin="2,0,0,6"/>
+          <ListBox Name="ChatService" Style="{StaticResource Segments}" SelectionChanged="ServiceChanged" AutomationProperties.Name="Skydive chat provider">
+            <ListBoxItem Content="Local"/><ListBoxItem Content="ChatGPT"/><ListBoxItem Content="Gemini"/><ListBoxItem Content="Claude"/>
+          </ListBox>
+          <StackPanel Name="ApiSettings" Visibility="Collapsed">
+            <CheckBox Name="LiveService" Click="LiveServiceChanged" Content="Gemini Live · review one audio clip per turn" Foreground="{DynamicResource Ink}" Margin="0,7,0,0"/>
+            <StackPanel Name="LiveSettings" Visibility="Collapsed">
+              <TextBlock Text="Gemini Live model ID" Margin="0,8,0,3" FontSize="12"/>
+              <TextBox Name="LiveModelInput" Style="{StaticResource CompactInput}" AutomationProperties.Name="Gemini Live model ID" MaxLength="91"/>
+            </StackPanel>
+            <TextBlock Text="API key · Windows Credential Manager" Margin="0,9,0,5" FontSize="12"/>
+            <PasswordBox x:Name="KeyInput" Padding="9,6" MaxLength="1000" ContextMenu="{x:Null}" AutomationProperties.Name="Skydive API key"/>
+            <TextBlock Text="Text model ID" Margin="0,8,0,3" FontSize="12"/>
+            <TextBox x:Name="ApiModel" Style="{StaticResource CompactInput}" AutomationProperties.Name="Text model ID" MaxLength="91"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,4">
+              <Button Content="Save settings" Click="SaveService" Style="{StaticResource Chip}"/>
+              <Button Content="Forget key" Click="ForgetService" Style="{StaticResource Chip}" Margin="5,0,0,0"/>
+            </StackPanel>
+          </StackPanel>
+          <TextBlock x:Name="ServiceHint" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Secondary}" Margin="2,6,2,12"/>
+          <TextBlock Text="Voice help  ·  குரல் உதவி" FontWeight="SemiBold" Margin="3,0,0,5"/>
+          <TextBlock Foreground="{DynamicResource Secondary}" FontSize="12" TextWrapping="Wrap" Margin="3,0,3,6"
+                     Text="Choose Chat → தமிழ் to talk. Choose the multilingual model below for Tamil commands. Test voice shows what Dot heard without running commands."/>
+          <TextBlock Foreground="{DynamicResource Secondary}" FontSize="12" TextWrapping="Wrap" Margin="3,0,3,13" Language="ta-IN"
+                     Text="பேச Chat → தமிழ் தேர்வு செய்யுங்கள். மைக் சரியாகக் கேட்கிறதா என்று Test voice மூலம் பாருங்கள். Commands முறையில் “அடுத்த பாட்டு போடு” என்று சொல்லுங்கள். நிறுத்த Stop அழுத்துங்கள்."/>
+          <TextBlock Text="Voice model for Commands and English" FontWeight="SemiBold" Margin="3,0,0,6"/>
+          <ListBox x:Name="WhisperModelPicker" SelectionChanged="WhisperModelChanged" Background="{DynamicResource Sunken}" BorderThickness="0" ItemContainerStyle="{StaticResource Pill}"
+                   DisplayMemberPath="DisplayName" SelectedValuePath="FileName" AutomationProperties.Name="Whisper voice model"/>
+          <DockPanel Margin="0,6,0,0">
+            <Button x:Name="DownloadWhisperButton" DockPanel.Dock="Right" Content="Download" Click="DownloadWhisperClicked" Style="{StaticResource Chip}"/>
+            <TextBlock x:Name="WhisperStatusText" Foreground="{DynamicResource Secondary}" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="12"/>
           </DockPanel>
-          <TextBox x:Name="TranscriptBox" IsReadOnly="True" TextWrapping="Wrap" MinHeight="88" MaxHeight="170"
-                   VerticalScrollBarVisibility="Auto" Background="White" FontSize="12.5"/>
-        </StackPanel>
-      </Border>
-
+          <ProgressBar x:Name="WhisperProgress" Height="5" Margin="0,6,0,0" Minimum="0" Maximum="1" Visibility="Collapsed" Foreground="{DynamicResource Primary}" Background="{DynamicResource Track}" BorderThickness="0"/>
+          <TextBlock x:Name="DiagnosticsText" Foreground="{DynamicResource Accent}" FontSize="11" TextWrapping="Wrap" Margin="0,8"/>
+          <Button Style="{StaticResource Chip}" Content="Microphone, speech and automation settings" Click="VoiceSettingsClicked" Margin="0,0,0,9"/>
+          <StackPanel TextElement.Foreground="{DynamicResource Ink}">
       <Border Style="{StaticResource Box}">
         <StackPanel>
           <TextBlock Text="Teach a name" Style="{StaticResource Heading}" FontSize="16"/>
@@ -148,14 +252,30 @@
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="ContactNameInput" Margin="0,0,5,0" ToolTip="Nickname (e.g. Mom)" AutomationProperties.Name="Contact nickname"/>
-            <TextBox x:Name="ContactValueInput" Grid.Column="1" Margin="0,0,5,0" ToolTip="Phone (+91...) or email" AutomationProperties.Name="Phone or email"/>
-            <Button Grid.Column="2" Content="Add" Click="AddContactClicked" Padding="10,6" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}"/>
+            <TextBox x:Name="ContactNameInput" Margin="0,0,5,0" AutomationProperties.Name="Contact nickname"/>
+            <TextBox x:Name="ContactValueInput" Grid.Column="1" Margin="0,0,5,0" AutomationProperties.Name="Phone or email"/>
+            <Button Grid.Column="2" Content="Add" Click="AddContactClicked" Padding="10,6" Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}"/>
           </Grid>
           <StackPanel x:Name="ContactsList"/>
         </StackPanel>
       </Border>
-    </StackPanel>
-  </ScrollViewer>
-  </DockPanel>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+      <Border Name="ProviderReview" Background="{DynamicResource Card}" CornerRadius="14" BorderThickness="1" BorderBrush="{DynamicResource Line}" Padding="13" Visibility="Collapsed">
+        <DockPanel>
+          <TextBlock Name="ReviewTitle" DockPanel.Dock="Top" Text="Review before sharing" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,8"/>
+          <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Name="ReviewHint" Foreground="{DynamicResource Secondary}" TextWrapping="Wrap" FontSize="12" Margin="0,8"/>
+            <Button Name="ListenClip" Content="Play the exact recording" Style="{StaticResource Chip}" Click="ListenClipClicked" Margin="0,0,0,7"/>
+            <UniformGrid Rows="1">
+              <Button Name="ApproveShare" Click="ApproveShareClicked" Content="Approve send" Style="{StaticResource Solid}" Margin="0,0,6,0"/>
+              <Button Click="CancelShareClicked" Content="Cancel" Style="{StaticResource Chip}"/>
+            </UniformGrid>
+          </StackPanel>
+          <TextBox Name="ReviewBody" TextWrapping="Wrap" IsReadOnly="True" IsUndoEnabled="False" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Style="{StaticResource CompactInput}"/>
+        </DockPanel>
+      </Border>
+    </Grid>
+   </DockPanel>
 </UserControl>

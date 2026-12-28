@@ -60,6 +60,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        StopAppearanceTracking();
         registration?.Unregister(null);
         wake?.Dispose();
         mutex?.Dispose();

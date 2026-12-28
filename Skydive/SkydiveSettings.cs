@@ -14,12 +14,17 @@ public sealed class SkydiveSettings
 
     public bool Enabled { get; set; }
     public bool ContinuousMode { get; set; }
+    public string MicrophoneId { get; set; } = "";
+    public bool LivePreview { get; set; } = true;
+    public bool HeadsetInterruption { get; set; }
+    public bool UseMemory { get; set; }
     public bool ConversationMode { get; set; }
     public string ConversationLanguageName { get; set; } = nameof(ConversationLanguage.Auto);
     public bool SpeakReplies { get; set; } = true;
     public bool ConfirmExternalActions { get; set; } = true;
     public bool AllowDesktopControl { get; set; } = true;
     public bool AutoQueryOnlineProviders { get; set; }
+    public string LiveModel { get; set; } = GeminiLive.Model;
     public bool WakeToSkydive { get; set; }
     public string VoiceName { get; set; } = "";
     public int SpeechRate { get; set; }
@@ -50,6 +55,8 @@ public sealed class SkydiveSettings
     /// <summary>Clamp rates, sanitize model filenames, and normalize contact aliases.</summary>
     public void Normalize()
     {
+        MicrophoneId ??= "";
+        if (!GeminiLive.ValidModel(LiveModel)) LiveModel = GeminiLive.Model;
         if (!Enum.TryParse(ConversationLanguageName, out ConversationLanguage language) || !Enum.IsDefined(language))
             ConversationLanguageName = nameof(ConversationLanguage.Auto);
         SpeechRate = Math.Clamp(SpeechRate, -10, 10);

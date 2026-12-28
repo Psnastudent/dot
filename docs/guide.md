@@ -27,6 +27,12 @@ The published app stores each Windows user's data under `D:\wt\Dot\out\data`. Ke
 
 Hover over the floating orb to see a sweep of light. Click it to see a ripple and open the panel. Move the orb to the opposite side of the desktop and open it again. The panel expands from the new position. These effects stop within a second and follow **Windows Settings → Accessibility → Visual effects → Animation effects**. Hiding Dot always takes effect immediately.
 
+## Appearance
+
+Select **Settings → Appearance**. **Follow Windows** tracks your Windows app color mode while Dot is running. Choose **Light** or **Dark** to keep Dot in that mode regardless of Windows. Switching preserves your draft and keeps the current panel open. The choice is saved in your local profile.
+
+The Skydive mini panel shows the current step, a progress bar for numbered plans and a **Stop** button. It follows the same appearance as the rest of Dot. Uploaded images, document contents and exported diagrams keep their original colors. Provider websites and the setup guide opened in your browser use their own appearance settings.
+
 ## Private window
 
 **Private: OFF** means a screenshot or screen share can include Dot. Select **Turn on** in the warning bar. If verification fails, use **Retry** or hide Dot before sharing. The shortcut controls visibility, and the private switch controls capture exclusion.
@@ -131,6 +137,8 @@ If the recognition score is low, check the app name and choose **Run now**. Type
 
 ## Skydive voice automation
 
+The [development build guide](skydive-upgrade.md) covers the new Chat and Commands switch, local workspaces, provider approval and Tamil help. Review [speech measurements](skydive-speech-evidence.md) before relying on a spoken command.
+
 Open **Skydive** and click **Test voice**. Wait for the listening indicator, then say “Open Chrome.” This checks one phrase locally, shows the transcript and interpretation, and stops. It never launches an app, sends a message, or reads your screen. **Talk** and **Ctrl + Alt + V** run real commands. Use **Stop** or **Esc** to cancel.
 
 Skydive defaults to the fast `ggml-base.en-q5_1.bin` Whisper model (`59 MB`) in `out\models` or `D:\wt\Dot\models` and lets you switch to **Tamil + English Multilingual (`ggml-base-q5_1.bin`, `57 MB`)** or **High Accuracy English (`ggml-small.en-q5_1.bin`, `190 MB`)** right in the Skydive card. Speech audio is high-pass filtered, room-noise gated, and gain-normalized before decoding, and both English and Tamil slang / Tanglish commands (`chrome open pannu`, `pattu podu`, `adutha pattu`, `niruthu`, `sound kora`, `Vidya ku whatsapp anuppu ...`, `santhosh profile open pannu`) plus phonetic profile/contact matching are supported offline. Windows Speech is the fallback. Open **Settings → Skydive settings** for **Google Login & Gmail Setup** and **Voice & automation** (`Continuous conversation`, `Speak answers & confirmations aloud`, `Allow typing, clicking & app control`, `Voice focus`, `Spoken voice`, and `Speed`). For questions about the active app, use [Watch window](#ask-skydive-about-a-window-locally). For offline Tamil TTS replies, see [Offline Tamil replies](tamil-voice.md).
@@ -138,7 +146,7 @@ Skydive defaults to the fast `ggml-base.en-q5_1.bin` Whisper model (`59 MB`) in 
 ### Test each feature
 
 1. To **teach a name**, enter only the misheard name, such as “A Lease”, and the correct spelling, “Alice”. Click **Save name**. Restart Dot and use **Test voice** with “Message A Lease saying hello.” Check the contact shown. Each spelling applies to a whole WhatsApp recipient or Chrome profile. It leaves the message body and dictation alone. You can remove a spelling after confirming the change.
-2. To **check contact selection** when two Quick contacts share a first name, type “Message Sam saying hello” with that first name and click **Run**. Choose a numbered match. Verify the name, saved phone number and text. Click **Cancel**. For a real WhatsApp send, click **Approve & Send** or say “send it” while listening at the final preview. “Message Sam” alone opens the chat. Use “saying” to separate a multiword name from a message.
+2. To **check contact selection** when two Quick contacts share a first name, type “Message Sam saying hello” with that first name and click **Run**. Choose a numbered match. Verify the name, saved phone number and text. Click **Cancel**. A real WhatsApp submission requires **Approve & Send**. A spoken “send it” leaves the review open. “Message Sam” alone opens the chat. Use “saying” to separate a multiword name from a message.
 3. To **test unclear speech**, try a short fragment such as “Blue tree” with **Talk**. Unrecognized short voice fragments ask for a fuller command before OCR or AI planning. Questions and typed requests can still use the selected local model. Speech uses the existing small English Whisper model or Windows Speech when unavailable. Private mode silences spoken responses.
 4. For **app controls**, use **Test voice** with “Open Work profile.” To perform it, use **Talk** with the Chrome profile picker open. Use a full name if several profiles or apps match. For screen commands, bring the intended window forward and say “Click” followed by a unique visible label. A change of target or a sensitive screen can stop an action.
 5. To **check an external request**, type “Ask Claude to explain gravity” and click **Run**. Check the destination and prompt, then click **Cancel**. Google searches, AI prompts and Gmail drafts require button approval. Without a Gmail connection, approval opens a draft in the browser. Connected Gmail displays the sender, recipient, subject and body. These services use the internet.

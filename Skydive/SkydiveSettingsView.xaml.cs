@@ -29,6 +29,7 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
     }
 
     internal bool IsGoogleBusy => googleSignInCts != null;
+    internal event Action? SilenceRequested;
 
     internal void Initialize(
         Preferences preferences,
@@ -49,6 +50,9 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
 
         initializing = true;
         ContinuousCheck.IsChecked = prefs.Skydive.ContinuousMode;
+        PreviewSpeechCheck.IsChecked = prefs.Skydive.LivePreview;
+        InterruptCheck.IsChecked = prefs.Skydive.HeadsetInterruption;
+        AudioInput.IsVisibleChanged += (_, _) => { if (AudioInput.IsVisible) LoadInputs(); };
         SpeakRepliesCheck.IsChecked = prefs.Skydive.SpeakReplies;
         DesktopControlCheck.IsChecked = prefs.Skydive.AllowDesktopControl;
         AutoOnlineApiCheck.IsChecked = prefs.Skydive.AutoQueryOnlineProviders;
@@ -210,11 +214,41 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
     {
         if (initializing || prefs == null) return;
         prefs.Skydive.ContinuousMode = ContinuousCheck.IsChecked == true;
+        prefs.Skydive.LivePreview = PreviewSpeechCheck.IsChecked == true;
+        prefs.Skydive.HeadsetInterruption = InterruptCheck.IsChecked == true;
         prefs.Skydive.SpeakReplies = SpeakRepliesCheck.IsChecked == true;
+        if (!prefs.Skydive.SpeakReplies) SilenceRequested?.Invoke();
         prefs.Skydive.AllowDesktopControl = DesktopControlCheck.IsChecked == true;
         prefs.Skydive.AutoQueryOnlineProviders = AutoOnlineApiCheck.IsChecked == true;
         prefs.Skydive.WakeToSkydive = WakeSkydiveCheck.IsChecked == true;
         savePrefs();
+    }
+
+    private void RefreshInputsClicked(object sender, RoutedEventArgs e) => LoadInputs();
+
+    private void LoadInputs()
+    {
+        if (initializing || disposed) return;
+        initializing = true;
+        try
+        {
+            AudioInput.ItemsSource = WhisperSpeechEngine.Microphones();
+            AudioInput.SelectedValue = prefs.Skydive.MicrophoneId;
+            AudioInputHint.Text = AudioInput.SelectedIndex < 0
+                ? "Selected microphone unavailable. வேறு மைக்கைத் தேர்வு செய்யுங்கள்."
+                : "Changes apply on the next recording.";
+        }
+        catch (Exception) { AudioInputHint.Text = "Check Windows microphone settings, then refresh inputs."; }
+        finally { initializing = false; }
+    }
+
+    private void InputChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (initializing || disposed || AudioInput.SelectedValue is not string id) return;
+        prefs.Skydive.MicrophoneId = id;
+        AudioInputHint.Text = "Selected for the next recording.";
+        savePrefs();
+        audit("Skydive microphone selection changed");
     }
 
     private void VoiceFocusChanged(object sender, SelectionChangedEventArgs e)

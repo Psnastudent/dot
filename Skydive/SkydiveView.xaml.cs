@@ -33,13 +33,32 @@ public partial class SkydiveView : UserControl, IDisposable
     public SkydiveView()
     {
         InitializeComponent();
-        IsVisibleChanged += (_, _) => { if (!IsVisible) StopScreenWatch(); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible || disposed) return;
+            CancelShare();
+            StopScreenWatch();
+            if (currentPage != Workspace.Voice) CloseWorkspace();
+            if (hud?.IsVisible != true && orchestrator?.IsBusy == true) orchestrator.CancelCurrentTurn();
+        };
     }
 
     internal SkydiveOrchestrator Orchestrator =>
         orchestrator ?? throw new InvalidOperationException("SkydiveView is not initialized.");
 
     internal Func<bool>? CanWatchScreen { get; set; }
+    internal void SetLocalAccess(bool enabled)
+    {
+        if (orchestrator == null || disposed || orchestrator.LocalAccess == enabled) return;
+        orchestrator.LocalAccess = enabled;
+        if (!enabled) orchestrator.StopAll();
+        else if (!orchestrator.IsBusy && orchestrator.PendingAction == null)
+            StatusLine.Text = orchestrator.ConversationMode ? "Talk naturally. Desktop actions are paused." :
+                "Try Test voice to check what I hear.";
+    }
+    internal Action? OpenVoiceSettings { get; set; }
+    private int transcriptVersion;
+    private string displayedConfirmation = "";
     internal bool IsScreenWatching => watch?.IsWatching == true;
     internal void StopScreenWatch() => watch?.Stop();
 
@@ -100,17 +119,37 @@ public partial class SkydiveView : UserControl, IDisposable
         watch.Changed += RefreshWatch;
         WindowPrivacy.Changed += CheckProtection;
         orchestrator.StopWatching += () => OnUi(StopScreenWatch);
+        orchestrator.ConversationModeChanged += enabled => OnUi(() =>
+        {
+            if (disposed || initializing) return;
+            initializing = true;
+            ConversationModeCheck.IsChecked = enabled;
+            ConversationLanguagePicker.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+            initializing = false;
+            prefs.Skydive.ConversationMode = enabled;
+            savePrefs();
+            UpdateCommandHint();
+            RefreshModelStatus();
+        });
 
         hud = new SkydiveHud(
             onMic: () => OnUi(() => orchestrator.ToggleVoiceSession()),
             onStop: () => OnUi(() => orchestrator.StopAll()),
             onOpenPanel: () => OnUi(openSkydiveTab));
+        hud.IsVisibleChanged += (_, _) =>
+        {
+            if (!disposed && !hud.IsVisible && !IsVisible && orchestrator.IsBusy)
+                orchestrator.CancelCurrentTurn();
+        };
 
         orchestrator.StateChanged += (state, msg) => OnUi(() =>
         {
             if (disposed) return;
-            StateBadgeText.Text = state.ToString();
-            StatusLine.Text = msg;
+            ShowVoiceState(state);
+            DrawingMic.Content = state == SkydiveState.Listening ? "Listening…" :
+                state == SkydiveState.Transcribing ? "Decoding…" : "Voice edit";
+            if (currentPage == Workspace.Drawing && state != SkydiveState.Idle) DrawingHint.Text = msg;
+            StatusLine.Text = msg == "Stopped." && state == SkydiveState.Idle ? "Stopped. Start a new turn when ready." : msg;
             TestMicButton.IsEnabled = prefs.VoiceEnabled && state == SkydiveState.Idle;
             MicButton.Content = state switch
             {
@@ -129,31 +168,41 @@ public partial class SkydiveView : UserControl, IDisposable
         orchestrator.MicLevelChanged += level => OnUi(() =>
         {
             if (!disposed) MicLevelBar.ScaleX = Math.Clamp(level / 100.0, 0, 1);
+            if (orchestrator.State != SkydiveState.Speaking) Pulse.SetLevel(level);
         });
-
-        orchestrator.LogEntry += (role, text) => OnUi(() =>
+        orchestrator.OutputLevelChanged += level => OnUi(() => Pulse.SetLevel(level));
+        orchestrator.ReplyPreview += text => QueuePreview(text, false);
+        orchestrator.Timing.Changed += summary => OnUi(() => DiagnosticsText.Text = summary);
+        orchestrator.PartialChanged += text => QueuePreview(text, true);
+        orchestrator.LogEntry += (role, text) =>
         {
-            if (disposed || string.IsNullOrWhiteSpace(text)) return;
-            if (TranscriptBox.Text.Length > 0) TranscriptBox.AppendText("\n");
-            TranscriptBox.AppendText($"{role}: {text}\n");
-            if (TranscriptBox.Text.Length > 5000)
-                TranscriptBox.Text = TranscriptBox.Text[^4000..];
-            TranscriptBox.ScrollToEnd();
-        });
+            int generation = Volatile.Read(ref transcriptVersion);
+            OnUi(() =>
+            {
+                if (disposed || generation != transcriptVersion || string.IsNullOrWhiteSpace(text)) return;
+                if (TranscriptBox.Text.Length > 0) TranscriptBox.AppendText("\n");
+                TranscriptBox.AppendText($"{role}: {text}\n");
+                if (TranscriptBox.Text.Length > 5000)
+                    TranscriptBox.Text = TranscriptBox.Text[^4000..];
+                TranscriptBox.ScrollToEnd();
+            });
+        };
 
         orchestrator.PendingChanged += (action, summary) => OnUi(() =>
         {
-            if (disposed) return;
-            PendingSummaryText.Text = summary;
+            if (disposed || !ReferenceEquals(orchestrator.PendingAction, action)) return;
+            PendingSummaryText.Text = displayedConfirmation = summary;
             PendingApproveButton.Tag = action;
             ChoiceList.Children.Clear();
             bool choosing = action?.Choices != null;
             bool closing = ActionPolicy.IsCloseConfirmation(action);
             PendingTitle.Text = choosing ? "Choose a contact"
                 : closing ? "Confirm before closing"
-                : "Confirm before sending";
+                : action is { UseApi: false, Intent: SkydiveIntent.AskAiProvider or SkydiveIntent.DictateToAiApp }
+                    ? "Check the provider first" : "Confirm before sending";
             PendingApproveButton.Visibility = choosing ? Visibility.Collapsed : Visibility.Visible;
             PendingApproveButton.Content = action is { Intent: SkydiveIntent.EmailSend, Sender: "" } ? "Approve & Open Gmail"
+                : action is { UseApi: false, Intent: SkydiveIntent.AskAiProvider or SkydiveIntent.DictateToAiApp } ? "Open & review"
                 : closing ? "Approve & Close"
                 : "Approve & Send";
             if (action?.Choices is { } choices)
@@ -173,6 +222,7 @@ public partial class SkydiveView : UserControl, IDisposable
             PendingCard.Visibility = action != null ? Visibility.Visible : Visibility.Collapsed;
             if (action != null)
             {
+                ShowOptions(false);
                 if (!IsVisible) openSkydiveTab();
                 PendingCard.BringIntoView();
             }
@@ -183,7 +233,7 @@ public partial class SkydiveView : UserControl, IDisposable
         WhisperModelPicker.SelectedValue = WhisperSpeechEngine.FindOption(prefs.Skydive.WhisperModelName).FileName;
         if (!Enum.TryParse(prefs.Skydive.ConversationLanguageName, out ConversationLanguage initialLang))
             initialLang = ConversationLanguage.Auto;
-        foreach (ComboBoxItem item in ConversationLanguagePicker.Items)
+        foreach (ListBoxItem item in ConversationLanguagePicker.Items)
         {
             if (string.Equals(item.Tag as string, initialLang.ToString(), StringComparison.OrdinalIgnoreCase))
             {
@@ -247,6 +297,8 @@ public partial class SkydiveView : UserControl, IDisposable
         WatchToggle.Content = watch.IsWatching ? "Pause" : watch.IsPaused ? "Resume" : "Watch window";
         WatchStop.Visibility = watch.IsWatching || watch.IsPaused ? Visibility.Visible : Visibility.Collapsed;
         WatchStatus.Text = watch.Status.Length == 0 ? "Watch off · local only" : watch.Status;
+        WatchStatus.SetResourceReference(TextBlock.ForegroundProperty,
+            watch.IsWatching ? "Success" : watch.IsPaused ? "Warning" : "Secondary");
         var session = watch.SessionToken;
         orchestrator.AskWatchedWindow = watch.IsWatching || watch.IsPaused
             ? (question, ct) => Dispatcher.CheckAccess() ? AskWindowAsync(question, session, ct)
@@ -258,16 +310,20 @@ public partial class SkydiveView : UserControl, IDisposable
     private void UpdateCommandHint()
     {
         if (CommandHint == null) return;
+        bool chat = orchestrator?.ConversationMode == true;
+        VisionBar.Visibility = chat ? Visibility.Collapsed : Visibility.Visible;
+        RunCommandButton.Content = chat || IsScreenWatching ? "Ask" : "Run";
+        if (chat) CommandHint.Text = "Chat only (PC actions paused) · say “command mode” to control apps";
+        if (chat) return;
         CommandHint.Text = watch?.IsWatching == true ? "Ask about the active window…"
-            : orchestrator?.ConversationMode == true ? "Chat locally in English, Tamil, or Tanglish…"
-            : "Try “open Chrome”";
+            : "Try “open Chrome” or “open Santhosh profile”";
     }
 
     private void ConversationOptionChanged(object sender, RoutedEventArgs e)
     {
         if (initializing || orchestrator == null || prefs == null || disposed) return;
         bool wantChat = ConversationModeCheck.IsChecked == true;
-        var selectedTag = (ConversationLanguagePicker.SelectedItem as ComboBoxItem)?.Tag as string;
+        var selectedTag = (ConversationLanguagePicker.SelectedItem as ListBoxItem)?.Tag as string;
         if (!Enum.TryParse(selectedTag, out ConversationLanguage lang))
             lang = ConversationLanguage.Auto;
 
@@ -275,7 +331,7 @@ public partial class SkydiveView : UserControl, IDisposable
         {
             initializing = true;
             ConversationModeCheck.IsChecked = orchestrator.ConversationMode;
-            foreach (ComboBoxItem item in ConversationLanguagePicker.Items)
+            foreach (ListBoxItem item in ConversationLanguagePicker.Items)
             {
                 if (string.Equals(item.Tag as string, orchestrator.ReplyLanguage.ToString(), StringComparison.OrdinalIgnoreCase))
                 {
@@ -294,8 +350,9 @@ public partial class SkydiveView : UserControl, IDisposable
         ConversationLanguagePicker.Visibility = wantChat ? Visibility.Visible : Visibility.Collapsed;
         UpdateCommandHint();
         StatusLine.Text = wantChat
-            ? "Conversation mode on (local chat only; desktop actions paused)."
+            ? "Talk naturally. Desktop actions are paused."
             : "Try Test voice to see what I hear. No commands will run.";
+        RefreshModelStatus();
     }
 
     private async Task AskWindowAsync(string question, CancellationToken session, CancellationToken ct)
@@ -347,10 +404,21 @@ public partial class SkydiveView : UserControl, IDisposable
         WatchAnswer.BringIntoView();
     }
 
+    private void ShowVoiceState(SkydiveState state)
+    {
+        bool muted = !prefs.VoiceEnabled;
+        var tone = SkydiveHud.StateBrushes(state);
+        StateBadgeText.Text = state == SkydiveState.Idle ? (muted ? "Muted" : "Ready") : state.ToString();
+        StateBadgeText.SetResourceReference(TextBlock.ForegroundProperty, tone.Text);
+        StateBadge.SetResourceReference(Border.BackgroundProperty, tone.Fill);
+        Pulse.SetState(state, muted);
+    }
+
     internal void RefreshVoiceGate()
     {
         if (prefs == null) return;
         MicButton.IsEnabled = prefs.VoiceEnabled;
+        ShowVoiceState(orchestrator?.State ?? SkydiveState.Idle);
         TestMicButton.IsEnabled = prefs.VoiceEnabled && orchestrator?.State == SkydiveState.Idle;
         if (!prefs.VoiceEnabled && orchestrator?.IsBusy == true)
             orchestrator.StopAll();
@@ -371,7 +439,7 @@ public partial class SkydiveView : UserControl, IDisposable
     internal void StartVoiceFromWake()
     {
         if (disposed || orchestrator == null || !prefs.VoiceEnabled) return;
-        if (prefs.Skydive.AllowDesktopControl) hud?.ShowHud();
+        if (!IsVisible || prefs.Skydive.AllowDesktopControl) hud?.ShowHud();
         orchestrator.StartVoiceIfIdle();
     }
 
@@ -380,11 +448,12 @@ public partial class SkydiveView : UserControl, IDisposable
     internal void RefreshModelStatus()
     {
         if (orchestrator == null || prefs == null) return;
-        var opt = WhisperSpeechEngine.FindOption(prefs.Skydive.WhisperModelName);
+        RefreshServiceBadge();
+        var opt = orchestrator.ActiveModel;
         bool ready = orchestrator.IsWhisperReady;
         WhisperStatusText.Text = ready
             ? $"{opt.DisplayName} ready"
-            : $"{opt.DisplayName} not downloaded (uses Windows Speech fallback)";
+            : $"{opt.DisplayName} missing. Download before speaking.";
         DownloadWhisperButton.Content = opt.DownloadText;
         DownloadWhisperButton.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -459,6 +528,13 @@ public partial class SkydiveView : UserControl, IDisposable
     {
         if (orchestrator == null || disposed) return;
         if (PendingApproveButton.Tag is not SkydiveAction displayed) return;
+        if (!IsVisible || !PendingCard.IsVisible || PendingSummaryText.Text != displayedConfirmation ||
+            !ReferenceEquals(displayed, orchestrator.PendingAction))
+        {
+            orchestrator.CancelPending();
+            StatusLine.Text = "This preview changed. Review a new request.";
+            return;
+        }
         try { await orchestrator.ConfirmPendingAsync(displayed); }
         catch (OperationCanceledException) { if (!disposed) StatusLine.Text = "Cancelled."; }
         catch (Exception ex) { if (!disposed) StatusLine.Text = ex.Message; }
@@ -468,8 +544,49 @@ public partial class SkydiveView : UserControl, IDisposable
 
     private void ClearLogClicked(object sender, RoutedEventArgs e)
     {
-        if (orchestrator?.ConversationMode == true) orchestrator.ResetConversation();
+        Interlocked.Increment(ref transcriptVersion);
+        orchestrator?.ResetConversation();
+        PreviewLine.Visibility = Visibility.Collapsed;
         TranscriptBox.Clear();
+    }
+
+    private void ToggleOptions(object sender, RoutedEventArgs e)
+    {
+        if (currentPage != Workspace.Voice) { CloseWorkspace(); return; }
+        if (orchestrator?.PendingAction != null) return;
+        ShowOptions(OptionsPane.Visibility != Visibility.Visible);
+    }
+
+    private void QueuePreview(string text, bool speech)
+    {
+        int page = Volatile.Read(ref pageGeneration), log = Volatile.Read(ref transcriptVersion);
+        OnUi(() =>
+        {
+            if (disposed || page != pageGeneration || log != transcriptVersion) return;
+            if (speech && currentPage == Workspace.Notes) { NotesPage.SetPartial(text); return; }
+            if (speech && currentPage == Workspace.Drawing && text.Length != 0) DrawingHint.Text = text;
+            if (currentPage != Workspace.Voice || TranscriptBox.Visibility != Visibility.Visible) return;
+            PreviewLine.Text = text;
+            PreviewLine.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        });
+    }
+
+    private void ShowOptions(bool show)
+    {
+        if (!show) CancelShare();
+        OptionsPane.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        SessionPanel.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        OptionsButton.Content = show ? "\uE72B" : "\uE713";
+    }
+
+    private void VoiceSettingsClicked(object sender, RoutedEventArgs e) => OpenVoiceSettings?.Invoke();
+
+    private void ToggleTranscript(object sender, RoutedEventArgs e)
+    {
+        bool show = TranscriptBox.Visibility != Visibility.Visible;
+        HideTranscript.Content = show ? "Hide" : "Show";
+        TranscriptBox.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) PreviewLine.Visibility = Visibility.Collapsed;
     }
 
     private async void DownloadWhisperClicked(object sender, RoutedEventArgs e)
@@ -477,7 +594,7 @@ public partial class SkydiveView : UserControl, IDisposable
         if (orchestrator == null || downloadCts != null || disposed) return;
         var cts = new CancellationTokenSource();
         downloadCts = cts;
-        var opt = WhisperSpeechEngine.FindOption(prefs?.Skydive.WhisperModelName);
+        var opt = orchestrator.ActiveModel;
         DownloadWhisperButton.IsEnabled = false;
         WhisperProgress.Visibility = Visibility.Visible;
         WhisperProgress.Value = 0;
@@ -560,8 +677,12 @@ public partial class SkydiveView : UserControl, IDisposable
         string name = ContactNameInput.Text.Trim();
         string val = ContactValueInput.Text.Trim();
         if (name.Length == 0 || val.Length == 0) return;
+        if (prefs.Skydive.Contacts.TryGetValue(name, out string? old) && old != val &&
+            !PrivatePrompt.Confirm(Window.GetWindow(this), $"Replace the saved destination for {name}?\n{old}\n→ {val}", "Update contact")) return;
+        orchestrator?.CancelPending();
         prefs.Skydive.Contacts[name] = val;
         savePrefs();
+        audit("Skydive contact saved");
         ContactNameInput.Clear();
         ContactValueInput.Clear();
         RefreshContacts();
@@ -576,8 +697,11 @@ public partial class SkydiveView : UserControl, IDisposable
             var del = new Button { Content = "Remove", Padding = new Thickness(8, 3, 8, 3) };
             del.Click += (_, _) =>
             {
+                if (!PrivatePrompt.Confirm(Window.GetWindow(this), $"Remove {name} · {val} from Skydive contacts?", "Remove contact")) return;
+                orchestrator?.CancelPending();
                 prefs.Skydive.Contacts.Remove(name);
                 savePrefs();
+                audit("Skydive contact removed");
                 RefreshContacts();
             };
             DockPanel.SetDock(del, Dock.Right);
@@ -598,6 +722,10 @@ public partial class SkydiveView : UserControl, IDisposable
     {
         if (disposed) return;
         WindowPrivacy.Changed -= CheckProtection;
+        CancelShare();
+        DocumentsPage.Stop();
+        DeskPage.Stop();
+        NotesPage.Dispose();
         watch?.Dispose();
         disposed = true;
         try { downloadCts?.Cancel(); } catch (ObjectDisposedException) { }

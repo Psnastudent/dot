@@ -11,8 +11,9 @@ internal static class WhatsAppTargetChecks
             if (!ok) throw new InvalidOperationException("WhatsApp target check failed: " + label);
         }
 
-        static ScreenTarget Item(string label, string role, int x, int y, int width = 180) =>
-            new(label, role, new Rectangle(x, y, width, 36), "UIA");
+        var display = new TargetDisplay(1, "fixture", new(0, 0, 1600, 900), 120, 120);
+        ScreenTarget Item(string label, string role, int x, int y, int width = 180) =>
+            new ScreenTarget(label, role, new Rectangle(x, y, width, 36), "UIA", $"fixture.{x}.{y}") { Display = display };
         static ScreenSnapshot Page(params ScreenTarget[] controls) =>
             new(1, "WhatsApp", "WhatsApp", false, new Rectangle(0, 0, 1000, 800), controls, "", []);
 
@@ -58,5 +59,68 @@ internal static class WhatsAppTargetChecks
             !WhatsAppBridge.IsWhatsAppWeb("https://web.whatsapp.com.example.invalid/") &&
             !WhatsAppBridge.IsWhatsAppWeb("http://web.whatsapp.com/") &&
             !WhatsAppBridge.IsWhatsAppWeb("https://web.whatsapp.com@example.invalid/"), "verify Web origin");
+
+        var tamil = new WhatsAppRecipient("நிலா", "");
+        var tamilSearch = search with { Label = "அரட்டைகளைத் தேடுங்கள்" };
+        var tamilRow = row with { Label = tamil.DisplayName };
+        var tamilHeader = header with { Label = tamil.DisplayName };
+        var tamilBox = box with { Label = "செய்தியைத் தட்டச்சு செய்யவும்" };
+        var tamilSend = send with { Label = "அனுப்பு" };
+        var before = Page(tamilSearch, tamilRow, tamilHeader, tamilBox);
+        var ready = Page(tamilSearch, tamilRow, tamilHeader, tamilBox, tamilSend);
+        Check(WhatsAppBridge.SearchBox(before) == tamilSearch &&
+            WhatsAppBridge.FindChatRows(before, tamil) is [var selected] && selected == tamilRow &&
+            WhatsAppBridge.VerifiedComposer(before, tamil) == tamilBox &&
+            WhatsAppBridge.SameConversation(before, ready, tamil), "stable Tamil chat and editor identity");
+        Check(WhatsAppBridge.SendButton(ready, tamilBox) == tamilSend &&
+            ActionPolicy.IsDangerousControlLabel(tamilSend.Label), "Tamil Send belongs only to the reviewed send path");
+        foreach (var wrong in new[]
+        {
+            tamilSend with { Label = "" }, tamilSend with { Label = "➤" },
+            tamilSend with { Label = "அனுப்பு கருத்து" }, tamilSend with { Source = "OCR" },
+            tamilSend with { Role = "Edit" }
+        })
+            Check(WhatsAppBridge.SendButton(Page(tamilHeader, tamilBox, wrong), tamilBox) == null,
+                "unsafe Tamil, icon, role or OCR button rejected");
+
+        foreach (var changed in new[]
+        {
+            ready with { WindowHandle = 2 }, ready with { ProcessName = "other" },
+            ready with { WindowTitle = "other" }, ready with { IsSensitive = true },
+            ready with { WindowBounds = new Rectangle(1, 1, 999, 799) },
+            Page(tamilHeader with { Label = "நிலா வேலை" }, tamilBox),
+            Page(tamilHeader with { RuntimeId = "replacement" }, tamilBox),
+            Page(tamilHeader with { Display = display with { Monitor = 2 } }, tamilBox),
+            Page(tamilHeader, tamilBox with { RuntimeId = "new" }),
+            Page(tamilHeader, tamilBox with { Display = display with { DpiX = 144, DpiY = 144 } }),
+            Page(tamilHeader, tamilBox with { Display = null }),
+            Page(tamilHeader, tamilBox with { Role = "Document" }),
+            Page(tamilHeader, tamilBox with { Label = "செய்தி" }),
+            Page(tamilHeader, tamilBox, tamilRow, second with { Label = tamil.DisplayName })
+        })
+            Check(!WhatsAppBridge.SameConversation(before, changed, tamil), "changed conversation requires review");
+
+        const string message = "வணக்கம்\nMeet at 5";
+        Check(WhatsAppBridge.MatchesDraft(message, message, false), "exact bilingual draft");
+        foreach (var altered in new string?[] { null, "", message + " ", message.ToLowerInvariant(),
+            message.Replace("\n", "\r\n"), message + "\u200B", "வணக்கம்\nMeet at 6" })
+            Check(!WhatsAppBridge.MatchesDraft(message, altered, false), "draft text changed");
+        Check(!WhatsAppBridge.MatchesDraft(message, message, true) &&
+            !WhatsAppBridge.MatchesDraft(" ", " ", false), "no read-only or empty draft");
+
+        var sendAction = new SkydiveAction(SkydiveIntent.WhatsAppSend,
+            Recipient: tamil.DisplayName, Destination: tamil, Body: message);
+        var approval = ApprovalStamp.Create(sendAction);
+        ActionPolicy.ValidateApproval(sendAction, approval);
+        foreach (var changed in new[] { sendAction with { Body = message + " " },
+            sendAction with { Destination = tamil with { PhoneDigits = "15550199" } },
+            sendAction with { Recipient = "நிலா வேலை" } })
+        {
+            bool denied = false;
+            try { ActionPolicy.ValidateApproval(changed, approval); }
+            catch (InvalidOperationException) { denied = true; }
+            Check(denied, "changed bilingual payload or destination cannot inherit approval");
+        }
+        Console.WriteLine("PASS synthetic WhatsApp Tamil labels, display and chat identity, exact draft and approval");
     }
 }

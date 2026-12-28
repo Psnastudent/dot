@@ -203,7 +203,8 @@ public sealed partial class GoogleService
 
     // The write path is separate from reads, routines, chat and model output.
     // No token renewal or API request happens before approval. Never retry a write.
-    internal async Task<bool> SubmitAsync(GoogleDraft draft, Func<string, bool> approve, CancellationToken ct)
+    internal async Task<bool> SubmitAsync(GoogleDraft draft, Func<string, bool> approve, CancellationToken ct,
+        Action? verifyBeforeSend = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!CanWrite(draft.Email, draft.IsMail))
@@ -226,6 +227,8 @@ public sealed partial class GoogleService
             if (!token.Scopes.Contains(required) || !_cache.TryGetValue(draft.Email, out var current) || current != token)
                 throw new InvalidOperationException("This Google permission changed. Sign in again to grant access.");
         }
+        verifyBeforeSend?.Invoke();
+        ct.ThrowIfCancellationRequested();
         var response = await SendAsync(request, ct);
         if (Field(response, "id").Length == 0)
             throw new InvalidOperationException("Google did not confirm the request.");

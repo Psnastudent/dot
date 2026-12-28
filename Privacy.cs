@@ -35,9 +35,11 @@ public partial class PanelWindow
     void RefreshAccess()
     {
         bool local = LocalOnly;
+        SkydiveView.SetLocalAccess(local && !sessionLocked && !picking && !disposed);
         ModeText.Text = Online ? "Online" : GoogleActive ? "Google online" : local ? "Local" : "Disconnecting";
-        ModeText.Foreground = ModeLight.Fill = new SolidColorBrush(local ? Color.FromRgb(33,132,98) : Color.FromRgb(164,90,26));
-        ModeBadge.Background = new SolidColorBrush(local ? Color.FromRgb(235,249,242) : Color.FromRgb(255,242,221));
+        ModeText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, local ? "Success" : "Warning");
+        ModeLight.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, local ? "Success" : "Warning");
+        ModeBadge.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, local ? "SuccessWash" : "WarningWash");
         bool hasRegion = attachment?.Picture?.RefreshArea != null;
         Share.Visibility = ShowIf(local);
         Attach.Visibility = ShowIf(local && !hasRegion);
@@ -82,6 +84,7 @@ public partial class PanelWindow
 
     void CancelAccess()
     {
+        SkydiveView.SetLocalAccess(false);
         SkydiveView.StopScreenWatch();
         busy?.Cancel();
         StopListening();

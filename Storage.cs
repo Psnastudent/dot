@@ -17,6 +17,7 @@ internal sealed class Preferences
     public string Account { get; set; } = "*";
     public bool Speak { get; set; }
     public bool PrivateMode { get; set; } = true;
+    public AppearanceMode Appearance { get; set; }
     public bool VoiceEnabled { get; set; } = true;
     public bool WakeWord { get; set; }
     public int WakeSensitivity { get; set; } = 50;
@@ -49,6 +50,7 @@ internal sealed class Preferences
             using var doc = JsonDocument.Parse(bytes);
             var prefs = doc.RootElement.Deserialize<Preferences>() ?? throw new InvalidDataException("Invalid preferences file.");
             prefs.Secrets = secrets;
+            if (!Enum.IsDefined(prefs.Appearance)) prefs.Appearance = AppearanceMode.Windows;
             prefs.Skydive ??= new SkydiveSettings();
             prefs.Skydive.Normalize();
             if (doc.RootElement.TryGetProperty("ProviderKeys", out var previous))

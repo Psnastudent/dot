@@ -28,6 +28,8 @@ internal enum SkydiveIntent
     ReadAiApp,
     DictateToAiApp,
     ExplainScreen,
+    HighlightTarget,
+    FindFiles,
     ChatAnswer
 }
 
@@ -44,4 +46,9 @@ internal sealed record SkydiveAction(
     WhatsAppRecipient? Destination = null,
     System.Collections.Generic.IReadOnlyList<WhatsAppRecipient>? Choices = null,
     string Sender = "",
-    bool UseApi = false);
+    bool UseApi = false,
+    string ApiModel = "",
+    string CredentialId = "",
+    string KeyVersion = "",
+    string ContactLookup = "",
+    AppWindow? CloseDestination = null);

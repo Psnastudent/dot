@@ -30,6 +30,15 @@ internal sealed class SkydiveSpeaker : IDisposable
     }
 
     internal event Action<bool>? SpeakingChanged;
+    internal event Action<int>? LevelChanged;
+    internal event Action? PlaybackStarted;
+    private int outputLevel;
+    internal int OutputLevel => Volatile.Read(ref outputLevel);
+    private void Meter(int level)
+    {
+        Volatile.Write(ref outputLevel, level);
+        LevelChanged?.Invoke(level);
+    }
     internal bool IsSpeaking => Volatile.Read(ref speaking);
     internal static bool ContainsTamil(string text) => text.AsSpan().ContainsAnyInRange('\u0B80', '\u0BFF');
     internal static bool TamilVoiceReady => PiperTamil.IsInstalled || WindowsTamilVoice() != null;
@@ -97,7 +106,13 @@ internal sealed class SkydiveSpeaker : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         string clean = CleanForSpeech(rawText);
         if (clean.Length == 0) return;
+        await RunOutputAsync(token => customBackend != null
+            ? customBackend(clean, voiceName, rate, token)
+            : SpeakNativeAsync(clean, voiceName, rate, token), ct).ConfigureAwait(false);
+    }
 
+    private async Task RunOutputAsync(Func<CancellationToken, Task> produce, CancellationToken ct)
+    {
         int request = CancelPrevious();
         await speakGate.WaitAsync(ct).ConfigureAwait(false);
         CancellationTokenSource? session = null;
@@ -110,14 +125,7 @@ internal sealed class SkydiveSpeaker : IDisposable
             if (request != Volatile.Read(ref requestId) || (customBackend == null && WindowPrivacy.Enabled)) return;
             SetSpeaking(true);
 
-            if (customBackend != null)
-            {
-                await customBackend(clean, voiceName, rate, session.Token).ConfigureAwait(false);
-            }
-            else
-            {
-                await SpeakNativeAsync(clean, voiceName, rate, session.Token).ConfigureAwait(false);
-            }
+            await produce(session.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || session?.IsCancellationRequested == true)
         {
@@ -129,6 +137,7 @@ internal sealed class SkydiveSpeaker : IDisposable
         }
         finally
         {
+            Meter(0);
             SetSpeaking(false);
             if (session != null)
             {
@@ -140,6 +149,47 @@ internal sealed class SkydiveSpeaker : IDisposable
     }
 
     internal void Stop() => CancelPrevious();
+
+    internal Task PlayClipAsync(byte[] audio, CancellationToken ct) => RunOutputAsync(async token =>
+    {
+        using var data = new MemoryStream(audio, writable: false);
+        using var wave = new RawSourceWaveStream(data, new WaveFormat(16000, 16, 1));
+        await PlayAsync(wave, token).ConfigureAwait(false);
+    }, ct);
+
+    internal Task StreamApprovedAsync(Func<Action<byte[]>, CancellationToken, Task> receive, CancellationToken ct) =>
+        RunOutputAsync(async token =>
+        {
+            var buffer = new BufferedWaveProvider(new WaveFormat(24000, 16, 1))
+            {
+                BufferLength = GeminiLive.MaxOutputBytes, ReadFully = true
+            };
+            using var output = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task? playback = null;
+            try
+            {
+                await receive(block =>
+                {
+                    try
+                    {
+                        token.ThrowIfCancellationRequested();
+                        buffer.AddSamples(block, 0, block.Length);
+                        playback ??= PlayAsync(buffer, output.Token);
+                        if (playback.IsFaulted) throw new InvalidOperationException("Check your playback device.");
+                    }
+                    finally { Array.Clear(block); }
+                }, token).ConfigureAwait(false);
+                buffer.ReadFully = false;
+                if (playback != null) await playback.ConfigureAwait(false);
+            }
+            finally
+            {
+                output.Cancel();
+                if (playback != null)
+                    try { await playback.ConfigureAwait(false); } catch (Exception) when (output.IsCancellationRequested) { }
+                buffer.ClearBuffer();
+            }
+        }, ct);
 
     private int CancelPrevious()
     {
@@ -159,7 +209,7 @@ internal sealed class SkydiveSpeaker : IDisposable
         SpeakingChanged?.Invoke(value);
     }
 
-    private static async Task SpeakNativeAsync(string text, string? voiceName, int rate, CancellationToken ct)
+    private async Task SpeakNativeAsync(string text, string? voiceName, int rate, CancellationToken ct)
     {
         bool tamil = ContainsTamil(text);
         try
@@ -214,11 +264,12 @@ internal sealed class SkydiveSpeaker : IDisposable
             // Fallback to SAPI5 if WinRT OneCore audio fails on this session.
         }
 
-        await Task.Run(() =>
+        await Task.Run(async () =>
         {
             ct.ThrowIfCancellationRequested();
             using var sapi = new SapiSynth();
-            sapi.SetOutputToDefaultAudioDevice();
+            using var audio = new MemoryStream();
+            sapi.SetOutputToWaveStream(audio);
             sapi.Rate = Math.Clamp(rate, -10, 10);
             if (!string.IsNullOrWhiteSpace(voiceName))
             {
@@ -230,27 +281,46 @@ internal sealed class SkydiveSpeaker : IDisposable
             {
                 try { sapi.SpeakAsyncCancelAll(); } catch { /* ignore */ }
             });
-            var prompt = sapi.SpeakAsync(text);
-            while (!prompt.IsCompleted)
+            try
             {
+                var prompt = sapi.SpeakAsync(text);
+                while (!prompt.IsCompleted)
+                    await Task.Delay(30, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                Thread.Sleep(30);
+                sapi.SetOutputToNull();
+                audio.Position = 0;
+                using var reader = new WaveFileReader(audio);
+                await PlayAsync(reader, ct).ConfigureAwait(false);
             }
+            finally { Array.Clear(audio.GetBuffer()); }
         }, ct).ConfigureAwait(false);
     }
 
-    private static async Task PlayAsync(IWaveProvider audio, CancellationToken ct)
+    internal sealed class MeteredAudio(IWaveProvider source, Action<int> report) : IWaveProvider
+    {
+        public WaveFormat WaveFormat => source.WaveFormat;
+        public int Read(byte[] buffer, int offset, int count)
+        {
+            int read = source.Read(buffer, offset, count);
+            if (read >= 2 && WaveFormat.BitsPerSample == 16)
+                report(VadSegmenter.ComputeLevelPercent(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(
+                    buffer.AsSpan(offset, read))));
+            return read;
+        }
+    }
+
+    private async Task PlayAsync(IWaveProvider audio, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (WindowPrivacy.Enabled) return;
-        using var output = new WaveOutEvent();
+        using var output = new WaveOutEvent { DesiredLatency = 100, NumberOfBuffers = 3 };
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         output.PlaybackStopped += (_, e) =>
         {
             if (e.Exception != null) done.TrySetException(e.Exception);
             else done.TrySetResult();
         };
-        output.Init(audio);
+        output.Init(new MeteredAudio(audio, Meter));
         var sync = new object();
         using var reg = ct.Register(() =>
         {
@@ -265,6 +335,7 @@ internal sealed class SkydiveSpeaker : IDisposable
             ct.ThrowIfCancellationRequested();
             if (WindowPrivacy.Enabled) return;
             output.Play();
+            PlaybackStarted?.Invoke();
         }
         await done.Task.ConfigureAwait(false);
     }

@@ -5,7 +5,7 @@
     <TextBlock Style="{StaticResource Muted}" Text="Google login, Gmail setup, voice focus, and automation controls for Skydive." Margin="2,0,0,8"/>
 
     <!-- Integrated Google Login & Gmail Setup Card -->
-    <Border x:Name="SkydiveGoogleSection" Style="{StaticResource Box}" Background="White" BorderBrush="{StaticResource Line}" BorderThickness="1">
+    <Border x:Name="SkydiveGoogleSection" Style="{StaticResource Box}" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
       <StackPanel>
         <TextBlock Text="Google Login &amp; Gmail Setup" Style="{StaticResource Heading}" FontSize="16" Margin="0,0,0,4"/>
         <TextBlock x:Name="GoogleAccountSummary" Style="{StaticResource Muted}" Text="Checking Google setup…" Margin="0,0,0,8"/>
@@ -19,9 +19,9 @@
           <Button x:Name="GoogleSignInButton" Content="Sign in with Google" Style="{StaticResource Solid}" Click="GoogleSignInClicked" Padding="12,7"/>
           <Button x:Name="GoogleCancelButton" Content="Cancel" Click="GoogleCancelClicked" Visibility="Collapsed" Margin="7,0,0,0" Padding="10,7"/>
           <Button x:Name="GoogleImportButton" Content="Import JSON" Click="GoogleImportClicked" Margin="7,0,0,0" Padding="10,7"/>
-          <Button x:Name="GoogleGuideButton" Content="Setup guide" Click="GoogleGuideClicked" Margin="7,0,0,0" Background="{StaticResource Wash}" Foreground="{StaticResource Violet}" Padding="10,7"/>
+          <Button x:Name="GoogleGuideButton" Content="Setup guide" Click="GoogleGuideClicked" Margin="7,0,0,0" Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}" Padding="10,7"/>
         </WrapPanel>
-        <TextBlock x:Name="GoogleInlineStatus" Style="{StaticResource Muted}" Foreground="{StaticResource Violet}" Margin="0,7,0,0"/>
+        <TextBlock x:Name="GoogleInlineStatus" Style="{StaticResource Muted}" Foreground="{DynamicResource Accent}" Margin="0,7,0,0"/>
       </StackPanel>
     </Border>
 
@@ -30,6 +30,15 @@
       <StackPanel>
         <TextBlock Text="Voice &amp; automation" Style="{StaticResource Heading}" FontSize="16" Margin="0,0,0,8"/>
         <CheckBox x:Name="ContinuousCheck" Content="Continuous conversation (auto-listen after reply)" Margin="0,0,0,6" Click="OptionChanged"/>
+        <CheckBox x:Name="PreviewSpeechCheck" Content="Show live speech previews" Margin="0,0,0,6" Click="OptionChanged"/>
+        <CheckBox x:Name="InterruptCheck" Content="Let me interrupt with my headset microphone" Margin="0,0,0,4" Click="OptionChanged"/>
+        <TextBlock Style="{StaticResource Muted}" Text="During continuous local conversation, the microphone can listen while Skydive speaks. Use headphones to prevent feedback." Margin="0,0,0,9"/>
+        <DockPanel Margin="0,0,0,5">
+          <Button Content="Refresh inputs" Click="RefreshInputsClicked" Padding="9,5" DockPanel.Dock="Right"/>
+          <TextBlock Text="Skydive microphone" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <ComboBox x:Name="AudioInput" DisplayMemberPath="Name" SelectedValuePath="Id" AutomationProperties.Name="Skydive microphone" SelectionChanged="InputChanged" Margin="0,0,0,4"/>
+        <TextBlock x:Name="AudioInputHint" Style="{StaticResource Muted}" Margin="0,0,0,7"/>
         <CheckBox x:Name="SpeakRepliesCheck" Content="Speak answers &amp; confirmations aloud" Margin="0,0,0,6" Click="OptionChanged"/>
         <CheckBox x:Name="DesktopControlCheck" Content="Allow typing, clicking &amp; app control" Margin="0,0,0,6" Click="OptionChanged"/>
         <TextBlock Style="{StaticResource Muted}" Text="WhatsApp and Gmail always require approval before sending." Margin="0,0,0,6"/>

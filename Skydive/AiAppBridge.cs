@@ -34,42 +34,54 @@ internal static class AiAppBridge
         return api.Length > 0 && !string.IsNullOrWhiteSpace(prefs.ReadProviderKey(api));
     }
 
-    internal static async Task<string> AskViaApiAsync(
-        string provider,
-        string prompt,
-        Preferences prefs,
-        TextProvider apiClient,
-        CancellationToken ct)
+    internal static string KeyVersion(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("Check the saved API key.");
+        byte[] raw = System.Text.Encoding.UTF8.GetBytes(key);
+        try { return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)); }
+        finally { Array.Clear(raw); }
+    }
+
+    internal static OutboundText PrepareApi(string provider, string prompt, Preferences prefs)
     {
         string apiProvider = MapApiProvider(provider);
         if (apiProvider.Length == 0)
             throw new InvalidOperationException($"{provider} does not use a direct API key here.");
 
-        string? key = prefs.ReadProviderKey(apiProvider);
-        if (string.IsNullOrWhiteSpace(key))
-            throw new InvalidOperationException($"No saved {apiProvider} API key found in Online settings.");
-
         string model = prefs.ProviderModels.TryGetValue(apiProvider, out var saved) && !string.IsNullOrWhiteSpace(saved)
             ? saved
             : OutboundText.Models[apiProvider];
+        return new OutboundText(apiProvider, model, prompt);
+    }
 
-        var packet = new OutboundText(apiProvider, model, prompt);
+    internal static async Task<string> AskViaApiAsync(SkydiveAction action, Preferences prefs,
+        TextProvider apiClient, CancellationToken ct, Action verifyApproval)
+    {
+        var packet = PrepareApi(action.Provider, action.Text, prefs);
+        var key = prefs.ReadProviderKey(packet.Provider);
+        if (!action.UseApi || packet.Model != action.ApiModel || string.IsNullOrWhiteSpace(key) ||
+            prefs.ProviderKeyIds.GetValueOrDefault(packet.Provider) != action.CredentialId ||
+            action.KeyVersion != KeyVersion(key))
+            throw new InvalidOperationException("The provider settings changed. Review a new request.");
+        verifyApproval();
+        ct.ThrowIfCancellationRequested();
         return await apiClient.SendConfirmedAsync(packet, key, ct).ConfigureAwait(false);
     }
 
     internal static async Task<string> AskDesktopAppAsync(
         string provider,
         string prompt,
-        OverlayWindow? overlay,
-        CancellationToken ct)
+        Func<ConversationReview, CancellationToken, Task<bool>>? reviewTarget,
+        CancellationToken ct, Action verifyApproval)
     {
         ct.ThrowIfCancellationRequested();
+        verifyApproval();
         nint hwnd = await FocusOrLaunchAiAppAsync(provider, ct).ConfigureAwait(false);
         var before = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
         if (before.IsSensitive)
             throw new InvalidOperationException("Screen privacy check blocked access to this window.");
 
-        await TypeAndSubmitPromptAsync(hwnd, before, provider, prompt, overlay, ct).ConfigureAwait(false);
+        var stillCurrent = await TypeAndSubmitPromptAsync(hwnd, before, provider, prompt, ct, verifyApproval, reviewTarget).ConfigureAwait(false);
 
         string lastText = before.OcrText;
         int stableCount = 0;
@@ -79,8 +91,9 @@ internal static class AiAppBridge
         while (Environment.TickCount64 < deadline)
         {
             await Task.Delay(1100, ct).ConfigureAwait(false);
+            if (!stillCurrent()) break;
             var current = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
-            if (current.IsSensitive) break;
+            if (current.IsSensitive || !stillCurrent()) break;
 
             string nowText = current.OcrText;
             if (!string.Equals(nowText, before.OcrText, StringComparison.Ordinal))
@@ -106,23 +119,24 @@ internal static class AiAppBridge
 
         string partial = ExtractNewReply(before.OcrText, lastText, prompt);
         return string.IsNullOrWhiteSpace(partial)
-            ? $"Sent your prompt to {provider}. Check the window for its answer."
+            ? $"Requested submission. Check {provider} for its answer."
             : partial;
     }
 
     internal static async Task<string> DictateToAppAsync(
         string provider,
         string prompt,
-        OverlayWindow? overlay,
-        CancellationToken ct)
+        Func<ConversationReview, CancellationToken, Task<bool>>? reviewTarget,
+        CancellationToken ct, Action verifyApproval)
     {
+        verifyApproval();
         nint hwnd = await FocusOrLaunchAiAppAsync(provider, ct).ConfigureAwait(false);
         var snap = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
         if (snap.IsSensitive)
             throw new InvalidOperationException("Screen privacy check blocked access to this window.");
 
-        await TypeAndSubmitPromptAsync(hwnd, snap, provider, prompt, overlay, ct).ConfigureAwait(false);
-        return $"Sent prompt to {provider}.";
+        await TypeAndSubmitPromptAsync(hwnd, snap, provider, prompt, ct, verifyApproval, reviewTarget).ConfigureAwait(false);
+        return $"Requested submission. Check {provider} for the result.";
     }
 
     internal static async Task<string> ReadVisibleReplyAsync(string provider, CancellationToken ct)
@@ -204,33 +218,49 @@ internal static class AiAppBridge
         if (process.ToLowerInvariant() is not ("chrome" or "msedge" or "firefox" or "brave") ||
             !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             !uri.IsDefaultPort || uri.UserInfo.Length > 0) return false;
-        return (provider, uri.IdnHost) is ("Claude", "claude.ai") or ("ChatGPT", "chatgpt.com") or ("Gemini", "gemini.google.com");
+        return ProviderBrowserPolicy.CanAttach(MapApiProvider(provider), url);
     }
 
-    private static async Task TypeAndSubmitPromptAsync(
+    private static async Task<Func<bool>> TypeAndSubmitPromptAsync(
         nint hwnd,
         ScreenSnapshot snap,
         string provider,
         string prompt,
-        OverlayWindow? overlay,
-        CancellationToken ct)
+        CancellationToken ct, Action verifyApproval,
+        Func<ConversationReview, CancellationToken, Task<bool>>? reviewTarget)
     {
         const string review = "I couldn't verify the AI chat and prompt box. Check the draft in the app or use a saved API key.";
+        AutomationElement? approvedDocument = null;
+        string? approvedAddress = null;
+        uint approvedPid = 0;
         AutomationElement FindEditor()
         {
             ct.ThrowIfCancellationRequested();
-            if (hwnd == 0 || GetForegroundWindow() != hwnd) throw new InvalidOperationException(review);
+            if (hwnd == 0 || GetForegroundWindow() != hwnd ||
+                GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid == 0 ||
+                (approvedPid != 0 && approvedPid != pid) || UiInspector.ReadWindowTitle(hwnd) != snap.WindowTitle)
+                throw new InvalidOperationException(review);
+            using var process = Process.GetProcessById((int)pid);
+            if (process.ProcessName != snap.ProcessName) throw new InvalidOperationException(review);
+            approvedPid = pid;
             InputDriver.EnsureSafeTarget(hwnd);
             var root = AutomationElement.FromHandle(hwnd);
             if (!MatchesDestination(provider, snap.ProcessName, null))
             {
-                root = root.FindFirst(TreeScope.Descendants, new AndCondition(
+                var docs = root.FindAll(TreeScope.Descendants, new AndCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
                     new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
-                if (root == null || !root.TryGetCurrentPattern(ValuePattern.Pattern, out var address) ||
-                    !MatchesDestination(provider, snap.ProcessName, ((ValuePattern)address).Current.Value))
+                if (docs.Count != 1) throw new InvalidOperationException(review);
+                root = docs[0];
+                if (!root.TryGetCurrentPattern(ValuePattern.Pattern, out var address) || address is not ValuePattern field)
                     throw new InvalidOperationException(review);
+                string url = field.Current.Value;
+                if (!MatchesDestination(provider, snap.ProcessName, url) || approvedAddress != null && url != approvedAddress)
+                    throw new InvalidOperationException(review);
+                approvedAddress = url;
             }
+            if (approvedDocument != null && !Automation.Compare(root, approvedDocument)) throw new InvalidOperationException(review);
+            approvedDocument = root;
             var fields = root.FindAll(TreeScope.Descendants, new AndCondition(
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
                 new PropertyCondition(AutomationElement.IsOffscreenProperty, false),
@@ -246,16 +276,38 @@ internal static class AiAppBridge
         if (!editor.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) ||
             pattern is not ValuePattern value || value.Current.IsReadOnly || value.Current.Value.Length != 0)
             throw new InvalidOperationException(review);
-        ct.ThrowIfCancellationRequested();
+        verifyApproval();
+        string addressLabel = approvedAddress == null ? "Desktop app" : new Uri(approvedAddress).GetLeftPart(UriPartial.Path);
+        var destination = new ConversationReview(provider, addressLabel,
+            $"{snap.ProcessName} · {snap.WindowTitle}", prompt, null);
+        if (reviewTarget == null || !await reviewTarget(destination, ct).ConfigureAwait(false))
+            throw new InvalidOperationException("Chat review cancelled. Nothing sent.");
+        verifyApproval();
+        // The review is inside Dot. Refocus only the original app and verify
+        // its document, title, URL, editor identity and draft after the wait.
+        if (InputDriver.ResolveTargetWindow() != hwnd) throw new InvalidOperationException(review);
+        InputDriver.FocusAndVerifyExternalWindow(hwnd);
+        if (!Automation.Compare(editor, FindEditor()) || value.Current.Value.Length != 0)
+            throw new InvalidOperationException(review);
         editor.SetFocus();
+        if (!Automation.Compare(editor, FindEditor()) || !editor.Current.HasKeyboardFocus ||
+            value.Current.Value.Length != 0 || value.Current.IsReadOnly) throw new InvalidOperationException(review);
+        verifyApproval();
         value.SetValue(prompt);
         await Task.Delay(200, ct).ConfigureAwait(false);
         if (!Automation.Compare(editor, FindEditor()) || value.Current.Value != prompt ||
             !editor.Current.HasKeyboardFocus || GetForegroundWindow() != hwnd) throw new InvalidOperationException(review);
-        ct.ThrowIfCancellationRequested();
+        verifyApproval();
         InputDriver.PressKeyInWindow(hwnd, InputDriver.VkReturn);
+        return () =>
+        {
+            try { return Automation.Compare(editor, FindEditor()); }
+            catch (Exception) when (!ct.IsCancellationRequested) { return false; }
+        };
     }
 
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
 }

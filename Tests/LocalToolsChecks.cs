@@ -2,7 +2,10 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
+using System.Threading;
 
 namespace Dot;
 
@@ -81,12 +84,33 @@ internal static class LocalToolsChecks
                 File.ReadAllText(PathOf("essay.pdf")) == "paperchanged" && !Directory.Exists(PathOf("Documents")) &&
                 Directory.Exists(PathOf("Images")), "exact undo after reload");
             VerifyOrganizerSafety(folder);
-            foreach (string unsafePath in new[] { @"C:\Windows", @"D:\", @"\\host\files", AppContext.BaseDirectory, @"D:\wt\Dot\out\data",
+            VerifyOrganizerStop(folder);
+            foreach (string unsafePath in new[] { @"C:\Windows", @"C:\Program Files", @"D:\", @"\\host\files", AppContext.BaseDirectory, @"D:\wt\Dot\out\data",
                 @"D:\wt\Dot", @"D:\wt", @"D:\Ollama", @"D:\ollama_models", PathOf(".."), PathOf(@"..\Inbox"), home + ":stream" })
             {
                 try { Organizer.Preview(unsafePath, DateTime.UtcNow); }
                 catch (ArgumentException) { continue; }
                 throw new Exception("Allowed unsafe folder " + unsafePath);
+            }
+            // Denied file inside organizer folder is reported in PreviewWithReport, not dropped silently
+            string deniedFile = PathOf("denied.txt");
+            File.WriteAllText(deniedFile, "denied");
+            var me = WindowsIdentity.GetCurrent().User!;
+            var denyRule = new FileSystemAccessRule(me, FileSystemRights.Read | FileSystemRights.Delete, AccessControlType.Deny);
+            var acl = new FileInfo(deniedFile).GetAccessControl();
+            acl.AddAccessRule(denyRule);
+            new FileInfo(deniedFile).SetAccessControl(acl);
+            try
+            {
+                var rep = Organizer.PreviewWithReport(home, DateTime.UtcNow.AddMinutes(1));
+                Check(rep.DeniedPaths.Contains("denied.txt", StringComparer.OrdinalIgnoreCase),
+                    "organizer PreviewWithReport surfaces denied file");
+            }
+            finally
+            {
+                var restore = new FileInfo(deniedFile).GetAccessControl();
+                restore.RemoveAccessRule(denyRule);
+                new FileInfo(deniedFile).SetAccessControl(restore);
             }
         }
         finally
@@ -98,6 +122,41 @@ internal static class LocalToolsChecks
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern bool CreateHardLinkW(string newFile, string existingFile, nint security);
+
+    static void VerifyOrganizerStop(DirectoryInfo fixture)
+    {
+        // Keep the hidden-parent fixture under the test root on D:.
+        var parent = fixture.CreateSubdirectory("User data");
+        parent.Attributes |= FileAttributes.Hidden;
+        string home = parent.CreateSubdirectory("Inbox").FullName;
+        string At(string name) => Path.Combine(home, name);
+        File.WriteAllText(At("note.txt"), "untouched");
+        var preview = Organizer.Preview(home, DateTime.UtcNow.AddMinutes(1));
+        Check(preview is [{ FileName: "note.txt" }], "user folder with hidden ancestor");
+        var stopped = new CancellationToken(canceled: true);
+        var skipped = Organizer.Apply(home, preview, stopped);
+        Check(skipped.Moves.Length == 0 && skipped.CreatedFolders.Length == 0 &&
+            !Directory.Exists(At("Documents")) && File.ReadAllText(At("note.txt")) == "untouched",
+            "pre-cancelled move creates neither folders nor inverse entries");
+        var batch = Organizer.Apply(home, preview);
+        var pending = Organizer.Undo(batch, stopped);
+        Check(batch.Moves.Length == 1 && pending.Moves.SequenceEqual(batch.Moves) &&
+            pending.CreatedIds[At("Documents")] == batch.CreatedIds[At("Documents")] &&
+            File.Exists(At(@"Documents\note.txt")) && !File.Exists(At("note.txt")),
+            "pre-cancelled undo preserves every inverse and directory identity");
+        File.WriteAllText(At(@"Documents\keep.bak"), "existing");
+        var cleanup = Organizer.Undo(pending);
+        Check(cleanup.Moves.Length == 0 && cleanup.CreatedFolders.Single() == At("Documents") &&
+            File.ReadAllText(At("note.txt")) == "untouched", "failed directory cleanup remains retryable");
+        File.Move(At(@"Documents\keep.bak"), At("keep.bak"));
+        var retry = Organizer.Undo(cleanup, stopped);
+        Check(retry.CreatedFolders.Single() == At("Documents") && Directory.Exists(At("Documents")),
+            "pre-cancelled cleanup preserves an empty Dot-created folder");
+        var complete = Organizer.Undo(retry);
+        Check(complete.CreatedFolders.Length == 0 && !Directory.Exists(At("Documents")) &&
+            File.ReadAllText(At("keep.bak")) == "existing", "retry only the remaining cleanup");
+        Console.WriteLine("PASS organizer Stop before move, undo and cleanup, retained identities and retry");
+    }
 
     static void VerifyOrganizerSafety(DirectoryInfo fixture)
     {

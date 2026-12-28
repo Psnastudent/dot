@@ -147,7 +147,7 @@ internal static class ScreenSafety
         queue.Enqueue(root);
         bool modeSeen = false, navigation = false;
         var deadline = Environment.TickCount64 + 850;
-        int remaining = 128;
+        int remaining = 260;
         using (cache.Activate())
         while (queue.TryDequeue(out var entry))
         {

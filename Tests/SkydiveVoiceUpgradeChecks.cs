@@ -225,6 +225,124 @@ internal static class SkydiveVoiceUpgradeChecks
             "planner parses bounded multi-step plan");
         Check(SkydivePlanner.ParseModelSteps("""{"steps":[{"intent":"chat","reply":"1"},{"intent":"chat","reply":"2"},{"intent":"chat","reply":"3"},{"intent":"chat","reply":"4"},{"intent":"chat","reply":"5"},{"intent":"chat","reply":"6"}]}""") == null,
             "planner rejects multi-step plans above MaxSteps");
+        Check(SkydivePlanner.ParseModelJson("""{"intent":"chat","reply":""}""") == null,
+            "empty chat JSON returns null instead of silent swallow");
+
+        // 8. Real-world failing Chrome profile variants, Local State JSON parsing, and BUADive-style Guide/VisualSettler
+        var realPickerSnap = new ScreenSnapshot(200, "chrome", "Who's using Chrome?", false, new Rectangle(0, 0, 1280, 720),
+            [
+                new ScreenTarget("Open psnacet.edu.in profile", "Button", new Rectangle(40, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open rafiq profile", "Button", new Rectangle(180, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open Santhosh profile", "Button", new Rectangle(320, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open Vengata profile", "Button", new Rectangle(460, 200, 120, 140), "UIA"),
+                new ScreenTarget("Guest mode", "Button", new Rectangle(600, 200, 120, 140), "UIA")
+            ], "", []);
+
+        foreach (string phrase in new[] { "Santos Profile", "open santhose accounnt", "wapan santos profiling krumm.", "open santhosh kumar profile", "Santhosh account open pannu" })
+        {
+            var act = SkydiveParser.Parse(phrase, false, false);
+            Check(act is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome" } &&
+                  SkydiveOrchestrator.FindChromeProfileTarget(realPickerSnap, act.Text)?.Label == "Open Santhosh profile",
+                "resolves Chrome profile command: " + phrase);
+        }
+        Check(SkydiveOrchestrator.FindChromeProfileTarget(realPickerSnap, "Santos Pair")?.Label == "Open Santhosh profile",
+            "strips filler 'Pair' cleanly to match Santhosh");
+        Check(SkydiveParser.Parse("How do I close my account?", false, false)?.Intent != SkydiveIntent.SignInHelper,
+            "question about account does not hijack Chrome profile switcher");
+
+        var localStateTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dot-local-state-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            System.IO.File.WriteAllText(localStateTmp,
+                """{"profile":{"info_cache":{"Default":{"name":"psnacet.edu.in"},"Profile 1":{"name":"Santhosh"},"../evil":{"name":"Malicious"}}}}""");
+            var loadedProfiles = ChromeProfiles.LoadProfiles(localStateTmp);
+            Check(loadedProfiles.Count == 2 &&
+                  ChromeProfiles.ResolveProfile("santhosh kumar", localStateTmp) is { DirectoryName: "Profile 1", DisplayName: "Santhosh" },
+                "Chrome Local State loads only safe directories and resolves Santhosh");
+        }
+        finally
+        {
+            if (System.IO.File.Exists(localStateTmp)) System.IO.File.Delete(localStateTmp);
+        }
+
+        Check(SkydiveParser.Parse("Show me where Save is", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "Save" } &&
+              SkydiveParser.Parse("Where is payment due written?", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "payment due" } &&
+              SkydiveParser.Parse("Where do I click?", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "" } &&
+              SkydiveParser.Parse("Settings enga irukku", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "Settings" },
+            "BUADive-style guide mode highlights target without clicking");
+
+        var g1 = new byte[64 * 36];
+        var g2 = new byte[64 * 36];
+        Array.Fill(g2, (byte)80);
+        Check(VisualSettler.GridChangeRatio(g1, g1) == 0.0 && VisualSettler.GridChangeRatio(g1, g2) == 1.0,
+            "visual pixel-grid settle comparator detects static vs changed regions");
+
+        // 9. BUADive-inspired ContextSpeechCorrector, non-poisoning frame-0 VAD & dead-tail trim, 96x54 Sobel settle, clock-filtering verify, and FindFiles
+        Check(SkydiveContextCorrector.Correct("uh, open? crumb", ["Santhosh", "Chrome"]) == "open Chrome" &&
+              SkydiveContextCorrector.Correct("openChrome", ["Chrome"]) == "open Chrome" &&
+              SkydiveContextCorrector.Correct("scrawl down") == "scroll down" &&
+              SkydiveContextCorrector.Correct("open santos", ["Santhosh"]) == "open Santhosh" &&
+              SkydiveContextCorrector.Correct("message Sam saying open crumb later", ["Chrome"]) == "message Sam saying open crumb later" &&
+              SkydiveContextCorrector.Correct("type \"calci\" now") == "type \"calci\" now" &&
+              SkydiveContextCorrector.Correct("my password is crumb") == "my password is crumb",
+            "ContextSpeechCorrector repairs commands while protecting dictated/quoted payloads & credentials");
+
+        var frame0Vad = new VadSegmenter(sampleRate: 16_000, preRollFrames: 8, endSilenceMs: 600, focusMode: 1, adaptive: false);
+        var speechBurst = new short[640];
+        for (int i = 0; i < speechBurst.Length; i++)
+            speechBurst[i] = (short)(5000 * Math.Sin(2.0 * Math.PI * 1000.0 * i / 16000.0));
+        var silenceBurst = new short[640];
+        VadState fst = VadState.Silent;
+        for (int f = 0; f < 6; f++) fst = frame0Vad.Accept(speechBurst);
+        Check(fst == VadState.Speaking, "immediate speech on frame 0 is never poisoned into noise calibration");
+        for (int s = 0; s < 25 && fst != VadState.Completed; s++) fst = frame0Vad.Accept(silenceBurst);
+        Check(fst == VadState.Completed, "frame-0 speech completes after trailing silence");
+        float[] trimmed = frame0Vad.TakeFloat32();
+        Check(trimmed.Length < (6 + 15) * 640 && trimmed.Length >= 6 * 640,
+            $"dead trailing silence trimmed without clipping speech (len={trimmed.Length})");
+
+        var sBase = new VisualSample(new byte[VisualSettler.SampleW * VisualSettler.SampleH],
+            new byte[VisualSettler.SampleW * VisualSettler.SampleH], VisualSettler.SampleW, VisualSettler.SampleH);
+        var sShiftLuma = (byte[])sBase.Luma.Clone();
+        for (int i = 0; i < sShiftLuma.Length; i += 2) sShiftLuma[i] = 180;
+        var sChanged = new VisualSample(sShiftLuma, VisualSettler.ComputeEdges(sShiftLuma, VisualSettler.SampleW, VisualSettler.SampleH),
+            VisualSettler.SampleW, VisualSettler.SampleH);
+        Check(VisualSettler.Compare(sBase, sBase).IsSettled && VisualSettler.Compare(sBase, sChanged).IsVisualChange,
+            "96x54 Sobel/tile comparator distinguishes settled vs changed visual frames");
+
+        Check(VisualSettler.IsClockLikeText("12:34") && VisualSettler.IsClockLikeText("04:19 / 12:00") &&
+              !VisualSettler.IsClockLikeText("Error 404"),
+            "clock filter ignores timers but keeps real UI text");
+
+        var snapBase = new ScreenSnapshot(10, "app", "Player", false, new Rectangle(0, 0, 400, 300),
+            [new ScreenTarget("01:23", "Text", new Rectangle(10, 10, 40, 20), "UIA"),
+             new ScreenTarget("Pause", "Button", new Rectangle(60, 10, 60, 30), "UIA")], "", []);
+        var snapClockTick = snapBase with { Controls = [snapBase.Controls[0] with { Label = "01:24" }, snapBase.Controls[1]] };
+        var snapRealPlay = snapBase with { Controls = [snapBase.Controls[0], snapBase.Controls[1] with { Label = "Play" }] };
+        Check(!VisualSettler.HasMeaningfulUiChange(snapBase, snapClockTick) &&
+              VisualSettler.HasMeaningfulUiChange(snapBase, snapRealPlay) &&
+              VisualSettler.VerifyStepOutcome(new SkydiveAction(SkydiveIntent.ClickTarget, "Pause"), snapBase, snapRealPlay, default).Status == StepVerificationStatus.Verified,
+            "UIA settle verification ignores ticking clocks and confirms real UI state transitions");
+
+        Check(SkydiveParser.Parse("find report in downloads", false, false) is { Intent: SkydiveIntent.FindFiles, Target: "Downloads", Text: "report" } &&
+              SkydiveParser.Parse("documents la budget thedu", false, false) is { Intent: SkydiveIntent.FindFiles, Target: "Documents", Text: "budget" } &&
+              SkydiveParser.Parse("Patu Nerothu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" } &&
+              SkydiveParser.Parse("பாட்டினிருத்து.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" } &&
+              SkydiveParser.Parse("பாட்டி நிருத்து.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" } &&
+              SkydiveParser.Parse("பாட்டுபோடு.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_play" } &&
+              SkydiveParser.Parse("குறும் திரை.", false, false) is { Intent: SkydiveIntent.OpenApp, Target: "Chrome" },
+            "FindFiles and measured Tamil/Tanglish ASR variants resolve accurately");
+
+        Check(SkydiveParser.Parse("close Calculator", false, false) is { Intent: SkydiveIntent.CloseApp, Target: "Calculator" } &&
+              SkydiveParser.Parse("close the Calculator window", false, false) is { Intent: SkydiveIntent.CloseApp, Target: "Calculator" } &&
+              SkydiveParser.Parse("close the window", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "close_window" } &&
+              SkydiveParser.Parse("close the news tab", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "close_tab", Text: "news", Provider: "" } &&
+              SkydiveParser.Parse("close the news tab in Chrome", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "close_tab", Text: "news", Provider: "Chrome" } &&
+              SkydiveParser.Parse("news tab close pannu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "close_tab", Text: "news" } &&
+              SkydiveParser.Parse("tab close pannu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "close_tab", Text: "" } &&
+              SkydivePlanner.ParseModelJson("""{"intent":"close_app","target":"the Calculator window"}""") is { Intent: SkydiveIntent.CloseApp, Target: "Calculator" } &&
+              SkydivePlanner.ParseModelJson("""{"intent":"close_app","target":"news tab"}""") is { Intent: SkydiveIntent.KeyAction, Target: "close_tab", Text: "news" },
+            "window close vs named/Tanglish browser tab close phrasings stay cleanly separated");
 
         Console.WriteLine("PASS Skydive Tamil slang, phonetic matching, VAD speech normalization, and model options");
     }

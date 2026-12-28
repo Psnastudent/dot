@@ -21,7 +21,6 @@ internal sealed class RegionOverlay : Window
     private readonly RectangleGeometry cutout = new();
     private readonly Border frame = new()
     {
-        BorderBrush = new SolidColorBrush(Color.FromRgb(99, 219, 255)),
         BorderThickness = new Thickness(2),
         Child = new Border { BorderBrush = Brushes.White, BorderThickness = new Thickness(1) },
         Visibility = Visibility.Hidden
@@ -48,6 +47,7 @@ internal sealed class RegionOverlay : Window
             Data = new GeometryGroup { FillRule = FillRule.EvenOdd, Children = { shade, cutout } },
             Fill = new SolidColorBrush(Color.FromArgb(95, 9, 18, 40))
         });
+        frame.SetResourceReference(Border.BorderBrushProperty, "Primary");
         layer.Children.Add(frame);
         var hints = monitors.Select(_ => Instruction()).ToArray();
         foreach (var hint in hints) layer.Children.Add(hint);
@@ -114,8 +114,8 @@ internal sealed class RegionOverlay : Window
     private static Border Instruction() => new()
     {
         Width = 322, Height = 46,
-        Background = new SolidColorBrush(Color.FromRgb(24, 29, 49)),
-        BorderBrush = new SolidColorBrush(Color.FromArgb(100, 180, 228, 255)),
+        Style = (Style)Application.Current.FindResource("DialogFrame"),
+        Padding = new Thickness(0),
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(23),
         Child = new StackPanel
@@ -125,9 +125,9 @@ internal sealed class RegionOverlay : Window
             HorizontalAlignment = HorizontalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = "Drag to share a region", Foreground = Brushes.White,
+                new TextBlock { Text = "Drag to share a region",
                     FontSize = 14, FontWeight = FontWeights.SemiBold },
-                new TextBlock { Text = "Esc to cancel", Foreground = Brushes.PaleTurquoise,
+                new TextBlock { Text = "Esc to cancel", Style = (Style)Application.Current.FindResource("Muted"),
                     FontSize = 14, Margin = new Thickness(22, 0, 0, 0) }
             }
         }

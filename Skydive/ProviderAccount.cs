@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using System.Windows.Media;
 using Dot.Google;
 
 namespace Dot.Skydive;
@@ -21,12 +20,8 @@ public partial class ProviderAsk
         }
         BrowserPage.Visibility = Show(!access);
         GooglePage.Visibility = Show(access);
-        BrowserTab.Background = access ? Brushes.Transparent : Brushes.White;
-        GoogleTab.Background = access ? Brushes.White : Brushes.Transparent;
-        var dim = new SolidColorBrush(Color.FromRgb(202, 198, 222));
-        var dark = new SolidColorBrush(Color.FromRgb(31, 29, 42));
-        BrowserTab.Foreground = access ? dim : dark;
-        GoogleTab.Foreground = access ? dark : dim;
+        PanelWindow.SetSegment(BrowserTab, !access);
+        PanelWindow.SetSegment(GoogleTab, access);
         ShowIdentity();
         SheetScroll.ScrollToTop();
         Status.Text = !access ? "Virtual browser logins are saved inside Dot on D:."

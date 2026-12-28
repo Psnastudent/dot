@@ -248,9 +248,12 @@ internal static class InputDriver
         return [.. list];
     }
 
-    internal static void TypeUnicode(string text, nint targetWindow = 0)
+    internal static void TypeUnicode(string text, nint targetWindow = 0, CancellationToken ct = default)
     {
         if (string.IsNullOrEmpty(text)) return;
+        ct.ThrowIfCancellationRequested();
+        if (text.Any(char.IsControl))
+            throw new InvalidOperationException("Type one line at a time. Use the app directly to submit.");
         nint target = targetWindow != 0 ? targetWindow : ResolveExternalTargetOrThrow();
         FocusAndVerifyExternalWindow(target);
 
@@ -260,6 +263,7 @@ internal static class InputDriver
         {
             int count = Math.Min(batch, packets.Length - offset);
             var slice = packets[offset..(offset + count)];
+            ct.ThrowIfCancellationRequested();
             if (!SameWindow(target, GetForegroundWindow()) ||
                 SendInput((uint)slice.Length, slice, Marshal.SizeOf<InputPacket>()) != slice.Length)
                 throw new InvalidOperationException("Typing stopped. Check the focused window and the text entered so far.");
@@ -293,10 +297,32 @@ internal static class InputDriver
             throw new InvalidOperationException("The target changed or Windows blocked the key. Check the app.");
     }
 
-    internal static void PressKeyCombo(params ushort[] virtualKeys)
+    // A generic Return on a focused button or chat composer bypasses every
+    // send/close preview. Only an identified local text editor may receive it.
+    internal static bool AllowsEditorKey(string action, string process, string role, bool password)
+    {
+        if (password || role is not ("ControlType.Edit" or "ControlType.Document")) return false;
+        return action is not ("enter" or "newline") ||
+            process.ToLowerInvariant() is "notepad" or "notepad++" or "wordpad" or "winword";
+    }
+
+    internal static void VerifyEditor(nint hwnd, string action)
+    {
+        const string reason = "I couldn't verify a safe text editor. Use the app directly for this key.";
+        if (GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid == 0 || GetForegroundWindow() != hwnd)
+            throw new InvalidOperationException(reason);
+        using var process = Process.GetProcessById((int)pid);
+        var element = System.Windows.Automation.AutomationElement.FocusedElement;
+        if (element == null || !element.Current.HasKeyboardFocus || element.Current.IsOffscreen ||
+            !element.Current.IsEnabled || !AllowsEditorKey(action, process.ProcessName,
+                element.Current.ControlType.ProgrammaticName, element.Current.IsPassword) ||
+            GetForegroundWindow() != hwnd)
+            throw new InvalidOperationException(reason);
+    }
+
+    internal static void PressVerifiedCombo(nint target, Action? recheck, params ushort[] virtualKeys)
     {
         if (virtualKeys.Length == 0) return;
-        nint target = ResolveExternalTargetOrThrow();
         FocusAndVerifyExternalWindow(target);
 
         var packets = new InputPacket[virtualKeys.Length * 2];
@@ -305,7 +331,16 @@ internal static class InputDriver
         for (int i = 0; i < virtualKeys.Length; i++)
             packets[virtualKeys.Length + i] = KeyPacket(virtualKeys[virtualKeys.Length - 1 - i], keyUp: true);
 
-        SendInput((uint)packets.Length, packets, Marshal.SizeOf<InputPacket>());
+        recheck?.Invoke();
+        if (!SameWindow(target, GetForegroundWindow()) ||
+            SendInput((uint)packets.Length, packets, Marshal.SizeOf<InputPacket>()) != packets.Length)
+            throw new InvalidOperationException("Windows blocked the shortcut or focus moved. If targeting an admin window, act directly.");
+    }
+
+    internal static bool TryGetCursorPos(out Point pt)
+    {
+        using var _ = new Dot.Capture.ScreenPicker.PhysicalPixels();
+        return GetCursorPos(out pt);
     }
 
     internal static bool IsPointOnDotWindow(int x, int y)
@@ -317,34 +352,80 @@ internal static class InputDriver
         return hitPid == (uint)Environment.ProcessId;
     }
 
-    internal static void ClickAt(int x, int y, nint expectedWindow = 0, bool doubleClick = false, bool rightClick = false)
+    internal static void ClickAt(int x, int y, nint expectedWindow = 0, bool doubleClick = false, bool rightClick = false,
+        ScreenTarget? expectedControl = null, CancellationToken cancellationToken = default)
     {
-        using var _ = new Dot.Capture.ScreenPicker.PhysicalPixels();
-        if (expectedWindow != 0)
+        cancellationToken.ThrowIfCancellationRequested();
+        using var pixels = new Dot.Capture.ScreenPicker.PhysicalPixels();
+        if (expectedControl != null)
+        {
+            // Never steal focus back after the user switched away during a preview or a delay.
+            if (!SameWindow(expectedWindow, GetForegroundWindow()) || !expectedControl.Bounds.Contains(x, y))
+                throw new InvalidOperationException("The intended window or control changed. Click stopped.");
+        }
+        else if (expectedWindow != 0)
             FocusAndVerifyExternalWindow(expectedWindow);
 
         nint hit = WindowFromPoint(new Point(x, y));
         nint root = GetAncestor(hit, 2 /* GA_ROOT */);
         if (root == 0 || expectedWindow != 0 && !SameWindow(expectedWindow, root))
             throw new InvalidOperationException("The target is covered or moved. Check the window and try again.");
-        if (hit != 0)
-        {
-            GetWindowThreadProcessId(hit, out uint hitPid);
-            if (hitPid == (uint)Environment.ProcessId)
-                throw new InvalidOperationException("Move or hide Dot's panel so it does not cover the target you want to click.");
-            EnsureSafeTarget(root);
-        }
+        GetWindowThreadProcessId(hit, out uint hitPid);
+        GetWindowThreadProcessId(root, out uint rootPid);
+        if (IsSelfOrEmptyTarget(hit, (int)hitPid) || IsSelfOrEmptyTarget(root, (int)rootPid))
+            throw new InvalidOperationException("Move or hide Dot's panel so it does not cover the target you want to click.");
+        var bounds = UiInspector.ReadWindowBounds(root);
+        if (!bounds.Contains(x, y))
+            throw new InvalidOperationException("The pointer is outside the target window. Click stopped.");
+        EnsureSafeTarget(root);
 
         ScreenSafety.EnsureAllowed(new Rectangle(x - 2, y - 2, 4, 4));
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!SameWindow(root, GetForegroundWindow()))
+            throw new InvalidOperationException("The active window changed. Click stopped.");
+
+        // Smooth visible pointer glide (inspired by BUADive cursor overlay) with instant user-takeover abort.
+        if (GetCursorPos(out var startPt))
+        {
+            double dx = x - startPt.X;
+            double dy = y - startPt.Y;
+            if (dx * dx + dy * dy > 24 * 24)
+            {
+                const int steps = 5;
+                for (int s = 1; s < steps; s++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!SameWindow(root, GetForegroundWindow()))
+                        throw new InvalidOperationException("The active window changed. Click stopped.");
+                    double t = (double)s / steps;
+                    double eased = 1.0 - (1.0 - t) * (1.0 - t);
+                    int ix = startPt.X + (int)Math.Round(dx * eased);
+                    int iy = startPt.Y + (int)Math.Round(dy * eased);
+                    if (!SetCursorPos(ix, iy)) break;
+                    Thread.Sleep(10);
+                    if (GetCursorPos(out var curPt) &&
+                        (Math.Abs(curPt.X - ix) > 48 || Math.Abs(curPt.Y - iy) > 48))
+                        throw new InvalidOperationException("Paused because your pointer moved (user takeover).");
+                }
+            }
+        }
+
         if (!SetCursorPos(x, y)) throw new InvalidOperationException("Windows could not position the pointer.");
         Thread.Sleep(25);
 
         void CheckPointer()
         {
-            if (!GetCursorPos(out var point) || point.X != x || point.Y != y ||
-                !SameWindow(root, GetAncestor(WindowFromPoint(point), 2)) ||
-                expectedWindow != 0 && !SameWindow(expectedWindow, GetForegroundWindow()))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (expectedControl != null &&
+                (!UiInspector.VerifyTargetStillPresent(root, expectedControl, out var live) || live != expectedControl.Bounds))
+                throw new InvalidOperationException("The control changed or moved. Click stopped.");
+            GetWindowThreadProcessId(root, out uint livePid);
+            if (livePid != rootPid || UiInspector.ReadWindowBounds(root) != bounds ||
+                !GetCursorPos(out var point) || point.X != x || point.Y != y ||
+                !SameWindow(hit, WindowFromPoint(point)) || !SameWindow(root, GetAncestor(hit, 2)) ||
+                !SameWindow(root, GetForegroundWindow()))
                 throw new InvalidOperationException("The pointer or target moved. Click stopped.");
+            cancellationToken.ThrowIfCancellationRequested();
         }
 
         uint down = rightClick ? MouseEventFRightDown : MouseEventFLeftDown;
@@ -366,7 +447,7 @@ internal static class InputDriver
         }
     }
 
-    internal static void Scroll(int wheelDelta)
+    internal static void Scroll(int wheelDelta, CancellationToken ct = default)
     {
         nint target = ResolveExternalTargetOrThrow();
         FocusAndVerifyExternalWindow(target);
@@ -379,7 +460,10 @@ internal static class InputDriver
                 Data = new InputUnion { Mouse = new MouseInput { MouseData = unchecked((uint)wheelDelta), Flags = MouseEventFWheel } }
             }
         };
-        SendInput(1, packet, Marshal.SizeOf<InputPacket>());
+        ct.ThrowIfCancellationRequested();
+        if (!SameWindow(target, GetForegroundWindow()) ||
+            SendInput(1, packet, Marshal.SizeOf<InputPacket>()) != 1)
+            throw new InvalidOperationException("Windows blocked scrolling or focus moved. If targeting an admin window, scroll directly.");
     }
 
     private static void AddVirtualKey(List<InputPacket> list, ushort vk)

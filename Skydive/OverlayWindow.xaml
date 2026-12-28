@@ -5,14 +5,11 @@
         Background="Transparent" Topmost="True" ShowInTaskbar="False"
         ShowActivated="False" IsHitTestVisible="False" Focusable="False">
   <Canvas x:Name="Layer" IsHitTestVisible="False">
-    <Border x:Name="Ring" Visibility="Collapsed" BorderBrush="#6744D9" BorderThickness="3"
-            CornerRadius="8" Background="#206744D9">
-      <Border.Effect>
-        <DropShadowEffect BlurRadius="12" ShadowDepth="0" Color="#6744D9" Opacity="0.7"/>
-      </Border.Effect>
+    <Border x:Name="Ring" Visibility="Collapsed" BorderBrush="{DynamicResource Primary}" BorderThickness="3" CornerRadius="8">
+      <Border Background="{DynamicResource Primary}" CornerRadius="5" Opacity=".12"/>
     </Border>
-    <Border x:Name="TagBox" Visibility="Collapsed" Background="#1E2031" CornerRadius="7" Padding="8,4">
-      <TextBlock x:Name="TagText" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
+    <Border x:Name="TagBox" Visibility="Collapsed" Background="{DynamicResource Primary}" CornerRadius="7" Padding="8,4">
+      <TextBlock x:Name="TagText" Foreground="{DynamicResource OnPrimary}" FontSize="12" FontWeight="SemiBold"/>
     </Border>
   </Canvas>
 </Window>

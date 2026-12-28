@@ -204,6 +204,29 @@ internal static class ScreenPicker
         return MatchMonitor(info.rcMonitor.Bounds, screens);
     }
 
+    internal static string DescribeDisplay(nint hwnd)
+    {
+        try
+        {
+            if (hwnd == 0 || !IsWindow(hwnd)) return "";
+            using var _ = new PhysicalPixels();
+            var screens = Monitors();
+            if (screens.Length <= 1) return "";
+            var current = MonitorForWindow(hwnd, screens);
+            return DescribeDisplay(current, screens);
+        }
+        catch { return ""; }
+    }
+
+    internal static string DescribeDisplay(Drawing.Rectangle windowBounds, Drawing.Rectangle[] screens)
+    {
+        if (screens.Length <= 1) return "";
+        var ordered = screens.OrderBy(r => r.Left).ThenBy(r => r.Top).ToArray();
+        var current = MatchMonitor(windowBounds, ordered);
+        int idx = Array.IndexOf(ordered, current);
+        return idx >= 0 ? $"Display {idx + 1}/{ordered.Length} ({current.Width}x{current.Height})" : "";
+    }
+
     private static Drawing.Rectangle[] Monitors()
     {
         var result = new List<Drawing.Rectangle>();
@@ -265,6 +288,7 @@ internal static class ScreenPicker
     private delegate bool MonitorProc(nint monitor, nint dc, ref NativeRect rect, nint data);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc callback, nint data);
     [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll", SetLastError = true)] private static extern nint SetThreadDpiAwarenessContext(nint context);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);

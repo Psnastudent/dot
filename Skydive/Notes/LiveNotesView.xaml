@@ -1,0 +1,98 @@
+<UserControl x:Class="Dot.Skydive.LiveNotesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource Ink}" FontSize="13" MinHeight="330" MaxHeight="460">
+  <UserControl.Resources>
+    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="8,6"/>
+      <Setter Property="Margin" Value="2"/>
+    </Style>
+    <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="IsUndoEnabled" Value="False"/>
+      <Setter Property="ContextMenu" Value="{x:Null}"/>
+      <Setter Property="Padding" Value="8,6"/>
+    </Style>
+  </UserControl.Resources>
+  <Border Padding="4">
+    <Grid>
+      <DockPanel x:Name="Session">
+        <StackPanel DockPanel.Dock="Top">
+          <DockPanel Margin="2,0,0,7">
+            <Button x:Name="LibraryButton" DockPanel.Dock="Right" Content="Library" Click="OpenLibrary"/>
+            <TextBlock x:Name="Indicator" Text="Live Notes" FontSize="16" FontWeight="SemiBold"
+                       AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"/>
+          </DockPanel>
+          <DockPanel>
+            <Button x:Name="IntervalButton" DockPanel.Dock="Right" Content="AI · 20 s" Click="IntervalClicked"
+                    AutomationProperties.HelpText="Change the local AI summary interval or turn AI summaries off."/>
+            <Button x:Name="EndButton" DockPanel.Dock="Right" Content="Stop" Background="{DynamicResource DangerWash}" Foreground="{DynamicResource Danger}" IsEnabled="False" Click="StopClicked"/>
+            <Button x:Name="RecordButton" Content="Start notes" Background="{DynamicResource Primary}" Foreground="{DynamicResource OnPrimary}" Click="RecordClicked"/>
+          </DockPanel>
+          <TextBlock x:Name="Heard" Text="Dictation stays on this PC. Commands are off."
+                     TextWrapping="Wrap" MaxHeight="42" TextTrimming="CharacterEllipsis"
+                     Margin="3,7,3,7" Foreground="{DynamicResource Secondary}"/>
+          <TextBox x:Name="TitleBox" MaxLength="100" IsReadOnly="True" Margin="1,0,1,6" FontWeight="SemiBold"
+                   AutomationProperties.Name="Note title" TextChanged="Edited"/>
+          <Border Background="{DynamicResource Sunken}" CornerRadius="12" Padding="1" Margin="1,0,1,6">
+            <UniformGrid Rows="1">
+              <Button x:Name="NotesTab" Content="Notes" Click="SelectTab"/>
+              <Button x:Name="TextTab" Content="Transcript" Click="SelectTab"/>
+              <Button x:Name="SummaryTab" Content="Summary" Click="SelectTab"/>
+            </UniformGrid>
+          </Border>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,5,0,0">
+          <DockPanel>
+            <Button x:Name="SaveButton" Content="Save edits" Click="SaveEdit" Visibility="Collapsed" DockPanel.Dock="Right"/>
+            <Button x:Name="ExportButton" Content="Export" Click="ChooseExport" DockPanel.Dock="Right"/>
+            <Button x:Name="SummarizeButton" Content="Update" Click="UpdateSummary" DockPanel.Dock="Right"
+                    AutomationProperties.Name="Summarize the next section locally" Visibility="Collapsed"/>
+            <TextBlock x:Name="Status" Foreground="{DynamicResource Secondary}" Text="Encrypted on this PC"
+                       Margin="3,0" VerticalAlignment="Center" FontSize="11.5" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          </DockPanel>
+        </StackPanel>
+        <TextBox x:Name="Body" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"
+                 MinHeight="74" MaxHeight="255" IsReadOnly="True" TextChanged="Edited" MaxLength="240000"
+                 AutomationProperties.Name="Note content"/>
+      </DockPanel>
+      <DockPanel x:Name="Library" Visibility="Collapsed">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+          <Button DockPanel.Dock="Right" Content="Back" Click="ClosePanel"/>
+          <TextBlock Text="Your notes" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <DockPanel DockPanel.Dock="Top">
+          <Button DockPanel.Dock="Right" Content="Search" Click="SearchClicked"/>
+          <TextBox x:Name="Query" MaxLength="120" AutomationProperties.Name="Search your notes" KeyDown="SearchKey"/>
+        </DockPanel>
+        <DockPanel DockPanel.Dock="Bottom">
+          <Button x:Name="NextButton" DockPanel.Dock="Right" Content="Next" Click="SearchClicked"/>
+          <Button x:Name="BackButton" DockPanel.Dock="Right" Content="Previous" Click="SearchClicked"/>
+          <TextBlock x:Name="ResultsLabel" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Secondary}"/>
+        </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,7">
+          <StackPanel x:Name="Matches"/>
+        </ScrollViewer>
+      </DockPanel>
+      <DockPanel x:Name="ExportPanel" Visibility="Collapsed">
+        <StackPanel DockPanel.Dock="Top">
+          <TextBlock Text="Export an unencrypted copy" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock Text="Includes the full transcript. Anyone with access to the file can read it."
+                     Foreground="{DynamicResource Warning}" TextWrapping="Wrap" Margin="0,5"/>
+          <UniformGrid Rows="1">
+            <Button Content="TXT" Tag="txt" Click="ChooseExport"/>
+            <Button Content="Markdown" Tag="md" Click="ChooseExport"/>
+            <Button Content="PDF" Tag="pdf" Click="ChooseExport"/>
+          </UniformGrid>
+          <TextBlock x:Name="Destination" TextWrapping="Wrap" Margin="0,6" FontSize="12"/>
+        </StackPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,5,0,0">
+          <Button x:Name="CancelExport" DockPanel.Dock="Left" Content="Cancel" Click="ClosePanel"/>
+          <Button x:Name="ApproveExport" Content="Approve export" Background="{DynamicResource Primary}" Foreground="{DynamicResource OnPrimary}" Click="ExportClicked"/>
+        </DockPanel>
+        <TextBox x:Name="Preview" TextWrapping="Wrap" IsReadOnly="True" MaxHeight="230" VerticalScrollBarVisibility="Auto"
+                 AutomationProperties.Name="Review exported text"/>
+      </DockPanel>
+    </Grid>
+  </Border>
+</UserControl>

@@ -51,7 +51,7 @@ public partial class OverlayWindow : Window
         return (x, y, w, h);
     }
 
-    internal void ShowTarget(Rectangle screenBounds, string label)
+    internal void ShowTarget(Rectangle screenBounds, string label, int durationMs = 950)
     {
         if (closed || screenBounds.Width <= 0 || screenBounds.Height <= 0) return;
 
@@ -89,7 +89,17 @@ public partial class OverlayWindow : Window
         }
 
         hideTimer.Stop();
+        hideTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(durationMs, 400, 10_000));
         hideTimer.Start();
+    }
+
+    internal void ClearHighlight()
+    {
+        if (closed) return;
+        hideTimer.Stop();
+        Ring.Visibility = Visibility.Collapsed;
+        TagBox.Visibility = Visibility.Collapsed;
+        Hide();
     }
 
     private void MakeClickThrough()

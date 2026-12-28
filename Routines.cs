@@ -187,7 +187,9 @@ public partial class PanelWindow
             var controls = new WrapPanel();
             void Add(string label, Action click)
             {
-                var button = new Button { Content = label, Padding = new Thickness(11,6,11,6), Margin = new Thickness(0,0,5,0), Background = Paint("Wash"), Foreground = Paint("Violet") };
+                var button = new Button { Content = label, Padding = new Thickness(11,6,11,6), Margin = new Thickness(0,0,5,0) };
+                button.SetResourceReference(Control.BackgroundProperty, label == "Remove" ? "DangerWash" : "Wash");
+                button.SetResourceReference(Control.ForegroundProperty, label == "Remove" ? "Danger" : "Accent");
                 button.Click += (_, _) =>
                 {
                     try { click(); Audit("Routine option · " + label); UpdateJobs(); }

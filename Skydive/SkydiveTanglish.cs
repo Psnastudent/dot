@@ -154,11 +154,36 @@ internal static class SkydiveTanglish
             return true;
         }
 
-        // Chrome profile SOV
-        var profileSov = Regex.Match(clean, @"^(?<profile>.+?)\s+profile\s+(?:open\s+pannu|thirappu|podu|select\s+pannu|ku\s+po)$", Opt);
+        // Chrome profile / account SOV
+        var profileSov = Regex.Match(clean, @"^(?<profile>.+?)\s+(?:profile|account)\s+(?:open\s+pannu|thirappu|thira|podu|select\s+pannu|ku\s+po)$", Opt);
         if (profileSov.Success && !string.IsNullOrWhiteSpace(profileSov.Groups["profile"].Value))
         {
             action = new SkydiveAction(SkydiveIntent.SignInHelper, Target: "Chrome", Text: profileSov.Groups["profile"].Value.Trim());
+            return true;
+        }
+
+        // Tanglish user-scoped file search
+        var fileFindSov = Regex.Match(clean,
+            @"^(?:my\s+)?(?<folder>downloads|documents|desktop)\s+la\s+(?:(?<q>.+?)\s+)?(?:files?\s+)?(?:thed[ua]|kaattu|paaru)$",
+            Opt);
+        if (fileFindSov.Success)
+        {
+            string folder = fileFindSov.Groups["folder"].Value.Trim().ToLowerInvariant() switch
+            {
+                "downloads" => "Downloads",
+                "documents" => "Documents",
+                _ => "Desktop"
+            };
+            string q = Regex.Replace(fileFindSov.Groups["q"].Value.Trim(), @"^(?:files?|all)$", "", Opt).Trim();
+            action = new SkydiveAction(SkydiveIntent.FindFiles, Target: folder, Text: q);
+            return true;
+        }
+
+        // Tanglish Guide mode
+        var guideSov = Regex.Match(clean, @"^(?<target>.+?)\s+(?:enga\s+irukku|enga\s+iruku|screen\s+la\s+kaattu)$", Opt);
+        if (guideSov.Success && !string.IsNullOrWhiteSpace(guideSov.Groups["target"].Value))
+        {
+            action = new SkydiveAction(SkydiveIntent.HighlightTarget, Target: guideSov.Groups["target"].Value.Trim());
             return true;
         }
 
@@ -225,10 +250,10 @@ internal static class SkydiveTanglish
 
         // Close & Switch & Open app SOV/VSO
         var closeSov = Regex.Match(clean, @"^(?<app>.+?)(?:\s+ah)?\s+(?:close\s+pannu|moodu|off\s+pannu|cut\s+pannu)$|^(?:close\s+pannu|moodu)\s+(?<app>.+)$", Opt);
-        if (closeSov.Success)
+        if (closeSov.Success && SkydiveParser.BuildCloseAction(closeSov.Groups["app"].Value) is { } closeAction)
         {
-            string app = AppCatalog.NormalizeAppAlias(closeSov.Groups["app"].Value);
-            if (app.Length > 0) { action = new SkydiveAction(SkydiveIntent.CloseApp, Target: app); return true; }
+            action = closeAction;
+            return true;
         }
         var switchSov = Regex.Match(clean, @"^(?<app>.+?)\s+(?:ku\s+po|ku\s+maaru|kaattu)$", Opt);
         if (switchSov.Success)
@@ -291,7 +316,29 @@ internal static class SkydiveTanglish
         if (pauseIdx >= 0 && pauseIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_pause"); return true; }
         if (nextIdx >= 0 && nextIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_next"); return true; }
         if (prevIdx >= 0 && prevIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_prev"); return true; }
-        if (playIdx >= 0 && playIdx != songIdx) { action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play"); return true; }
+        if (playIdx >= 0 && playIdx != songIdx)
+        {
+            // Keep SOV Tamil slips ("song of play pannu") as media_play, while preserving English VO requests ("play Pradeep Kumar songs") for Spotify search.
+            bool onlyGeneric = songIdx < playIdx;
+            if (!onlyGeneric)
+            {
+                onlyGeneric = true;
+                for (int k = 0; k < tokens.Length; k++)
+                {
+                    if (k == playIdx || k == songIdx) continue;
+                    if (tokens[k] is not ("pannu" or "panno" or "pano" or "the" or "this" or "that" or "my" or "a"))
+                    {
+                        onlyGeneric = false;
+                        break;
+                    }
+                }
+            }
+            if (onlyGeneric)
+            {
+                action = new SkydiveAction(SkydiveIntent.KeyAction, Target: "media_play");
+                return true;
+            }
+        }
         return false;
     }
 

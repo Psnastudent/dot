@@ -22,6 +22,7 @@ internal sealed class ReminderWindow : Window
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
+        SetResourceReference(ForegroundProperty, "Ink");
         ShowActivated = false;
         Topmost = true;
         Width = 312;
@@ -40,8 +41,7 @@ internal sealed class ReminderWindow : Window
         row.Children.Add(body);
         Content = new Border
         {
-            Background = Brushes.White, CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(189,178,253)),
+            Style = (Style)FindResource("DialogFrame"),
             Padding = new Thickness(13), Child = row, Cursor = System.Windows.Input.Cursors.Hand
         };
         timer.Tick += (_,_) => Dismiss();

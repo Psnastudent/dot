@@ -2,7 +2,6 @@ using System;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace Dot.Online;
 
@@ -42,10 +41,7 @@ public partial class OnlineChat : UserControl, IDisposable
         Back(this, new RoutedEventArgs());
         provider = next;
         foreach (var b in new[] { OpenAI, Gemini, Claude })
-        {
-            b.Background = (Brush)FindResource(b.Name == provider ? "Wash" : "Line");
-            b.Foreground = (Brush)FindResource(b.Name == provider ? "Violet" : "Secondary");
-        }
+            PanelWindow.SetSegment(b, b.Name == provider);
         Draft.Clear();
         Transcript.Children.Clear();
         KeyTitle.Text = provider + " API key";
@@ -198,9 +194,13 @@ public partial class OnlineChat : UserControl, IDisposable
             if (sending != session) return;
             Draft.Clear();
             Empty.Visibility = Visibility.Collapsed;
-            Transcript.Children.Add(new TextBlock { Text = "You", Foreground = (Brush)FindResource("Secondary"), FontSize = 12 });
+            var author = new TextBlock { Text = "You", FontSize = 12 };
+            author.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
+            Transcript.Children.Add(author);
             Transcript.Children.Add(new TextBlock { Text = packet.Text, Margin = new Thickness(0,3,0,12) });
-            Transcript.Children.Add(new TextBlock { Text = provider, Foreground = (Brush)FindResource("Violet"), FontWeight = FontWeights.SemiBold });
+            var responder = new TextBlock { Text = provider, FontWeight = FontWeights.SemiBold };
+            responder.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+            Transcript.Children.Add(responder);
             Transcript.Children.Add(new TextBox { Text = reply, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,4,0,14) });
             if (Transcript.Children.Count > 48) Transcript.Children.RemoveRange(0,4);
             OnlineScroll.ScrollToEnd();

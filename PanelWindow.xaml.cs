@@ -31,7 +31,6 @@ public partial class PanelWindow : Window, IDisposable
     Bubble? bubble;
     bool updating, disposed;
     const string AllAccounts = "All connected accounts";
-    Brush Paint(string name) => (Brush)FindResource(name);
     Style Theme(string name) => (Style)FindResource(name);
     static Visibility ShowIf(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
@@ -43,7 +42,18 @@ public partial class PanelWindow : Window, IDisposable
         google = googleService ?? new GoogleService(directory,prefs.Secrets);
         launchApp = launch ?? Requests.Launch;
         store = new ScheduleStore(directory);
+        ((App)Application.Current).ChooseAppearance(prefs.Appearance);
         InitializeComponent();
+        var choice = prefs.Appearance switch
+        {
+            AppearanceMode.Dark => ThemeDark,
+            AppearanceMode.Light => ThemeLight,
+            _ => ThemeWindows
+        };
+        choice.IsChecked = true;
+        ThemeWindows.Checked += AppearanceChanged;
+        ThemeDark.Checked += AppearanceChanged;
+        ThemeLight.Checked += AppearanceChanged;
         WindowPrivacy.Protect(this);
         IsVisibleChanged += (_,_) => { if (!IsVisible) StopOpeningMotion(); };
         WindowPrivacy.Changed += DisplayPrivacy;
@@ -67,6 +77,15 @@ public partial class PanelWindow : Window, IDisposable
             () => login != null || SkydiveSettingsView.IsGoogleBusy,
             () => { if (IsVisible) Collapse(); });
         SkydiveView.CanWatchScreen = () => LocalOnly && !sessionLocked && !picking && !disposed;
+        SkydiveSettingsView.SilenceRequested += SkydiveView.Orchestrator.SilenceReplies;
+        SkydiveView.OpenVoiceSettings = () => { SelectTab(TabSettings); SkydiveSettingsView.ContinuousCheck.BringIntoView(); };
+        SkydiveView.InitializeWorkspaces(directory, ai, knowledge, store, UpdateJobs, () =>
+        {
+            if (!GoogleActive || login != null || !google.Accounts.Any(email => google.CanWrite(email, false)))
+                return "Calendar needs a connected Google account with event creation enabled in Settings.";
+            OpenGoogleComposer(false);
+            return GoogleStatus.Text;
+        });
         ProviderView.Initialize(prefs, google, () => prefs.Save(directory), Audit,
             () => !disposed && !sessionLocked && !picking && login == null && googleRequests == 0 &&
                 !SkydiveSettingsView.IsGoogleBusy && WindowState != WindowState.Minimized,
@@ -118,6 +137,22 @@ public partial class PanelWindow : Window, IDisposable
 
     void ChangeTab(object sender, RoutedEventArgs e) => SelectTab((Button)sender);
 
+    void AppearanceChanged(object sender, RoutedEventArgs e)
+    {
+        prefs.Appearance = sender == ThemeDark ? AppearanceMode.Dark :
+            sender == ThemeLight ? AppearanceMode.Light : AppearanceMode.Windows;
+        ((App)Application.Current).ChooseAppearance(prefs.Appearance);
+        Audit("Appearance changed to " + prefs.Appearance);
+        SavePreferences();
+    }
+
+    internal static void SetSegment(Button button, bool selected)
+    {
+        if (selected) button.SetResourceReference(Control.BackgroundProperty, "Selected");
+        else button.Background = Brushes.Transparent;
+        button.SetResourceReference(Control.ForegroundProperty, selected ? "Accent" : "Secondary");
+    }
+
     void SelectTab(Button tab)
     {
         if (picking) return;
@@ -129,10 +164,7 @@ public partial class PanelWindow : Window, IDisposable
         }
         if (tab != TabSkydive) SkydiveView.StopScreenWatch();
         foreach (var b in new[] {TabChat, TabSkydive, TabJobs, TabSettings})
-        {
-            b.Background = b == tab ? Brushes.White : Brushes.Transparent;
-            b.Foreground = Paint(b == tab ? "Violet" : "Secondary");
-        }
+            SetSegment(b, b == tab);
         AskHost.Visibility = Clear.Visibility = ChatView.Visibility = ShowIf(tab == TabChat);
         HighlightAssistant(AskLocal);
         SkydiveView.Visibility = ShowIf(tab == TabSkydive);
@@ -214,7 +246,7 @@ public partial class PanelWindow : Window, IDisposable
         if (!WindowPrivacy.Enabled || !ok || WindowState == WindowState.Minimized)
             ProviderView?.StopScreenWatch();
         PrivateState.Text = WindowPrivacy.Enabled && ok ? "Private: ON" : "Private: OFF";
-        PrivateState.Foreground = ok && WindowPrivacy.Enabled ? Paint("Violet") : CaptureReason.Foreground;
+        PrivateState.SetResourceReference(TextBlock.ForegroundProperty, ok && WindowPrivacy.Enabled ? "Accent" : "Warning");
         CaptureWarning.Visibility = ShowIf(!WindowPrivacy.Enabled || !ok);
         CaptureReason.Text = !WindowPrivacy.Enabled ? "Private mode is off. Dot can appear in screenshots and screen shares."
             : "Windows couldn’t verify protection. Hide Dot before sharing.";

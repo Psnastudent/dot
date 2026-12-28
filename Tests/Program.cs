@@ -23,6 +23,7 @@ internal static class Program
     {
         try
         {
+            if (args is ["--control-probe"] or ["--control-fixture"]) return ControlBoundaryChecks.Run(args[0]);
             if (args.Contains("--capture-probe"))
             {
                 new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -35,6 +36,11 @@ internal static class Program
                 app.InitializeComponent();
                 System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
                 WalkthroughCapture.Run(panelArg["--walkthrough-panels=".Length..]);
+                return 0;
+            }
+            if (args.Contains("--skydive-panel"))
+            {
+                UI(args.FirstOrDefault(s => !s.StartsWith("--")), false, false, null, skydiveOnly: true);
                 return 0;
             }
             CoreChecks.Run();
@@ -70,15 +76,17 @@ internal static class Program
             SkydiveChecks.Run();
             SkydiveVoiceUpgradeChecks.Run();
             ActionPolicyChecks.Run();
+            ControlBoundaryChecks.RunDisplayChanges();
             SkydiveAcceptanceChecks.Run();
             ConversationChecks.Run();
+            AudioPipelineChecks.Run();
             TamilVoiceChecks.Run();
             ReviewedImageChecks.Run();
             ComposerIdentityChecks.Run();
             SkydiveWatchChecks.Run();
             Console.WriteLine("PASS reviewed provider images, session-only Google verification, local window watch");
             UI(args.FirstOrDefault(a => !a.StartsWith("--")), args.Contains("--live"),args.Contains("--ocr-live") || args.Contains("--live"),
-                args.FirstOrDefault(a => a.StartsWith("--model="))?[8..]);
+                args.FirstOrDefault(a => a.StartsWith("--model="))?[8..], themePairs: args.Contains("--theme-pairs"));
             Console.WriteLine("PASS Windows controls, rendering, end-to-end scheduled reminder");
             return 0;
         }
@@ -119,9 +127,9 @@ internal static class Program
             Verify(Requests.Proposal(bad, now, "*") == null, bad);
     }
 
-    static void UI(string? snapshots, bool live, bool liveOcr, string? model)
+    static void UI(string? snapshots, bool live, bool liveOcr, string? model, bool skydiveOnly = false, bool themePairs = false)
     {
-        var app = new App();
+        var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
         System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
         var root = Directory.CreateTempSubdirectory("DotUiTests");
@@ -154,17 +162,36 @@ internal static class Program
             Console.WriteLine("PASS Windows taskbar styles and screen capture exclusion");
             void Snap(string name)
             {
-                panel.UpdateLayout();
+                if (!themePairs || snapshots == null) { Render(panel, name); return; }
+                try
+                {
+                    app.RefreshAppearance(false);
+                    Render(panel, name + "-Light");
+                    app.RefreshAppearance(true);
+                    Render(panel, name + "-Dark");
+                }
+                finally { app.RefreshAppearance(); }
+            }
+            void Render(Window window, string name)
+            {
+                window.UpdateLayout();
                 if (snapshots == null) return;
                 Directory.CreateDirectory(snapshots);
-                var surface = new RenderTargetBitmap((int)(panel.Width * 1.5), (int)(panel.Height * 1.5), 144,144,PixelFormats.Pbgra32);
-                surface.Render(panel);
+                var surface = new RenderTargetBitmap((int)(window.Width * 1.5), (int)(window.Height * 1.5), 144,144,PixelFormats.Pbgra32);
+                surface.Render(window);
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(surface));
                 using var stream = File.Create(Path.Combine(snapshots, name + ".png"));
                 encoder.Save(stream);
             }
             void Click(Button b) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            AppearanceChecks.Run(panel, prefs, root.FullName, Render);
+            if (skydiveOnly)
+            {
+                SkydiveUpgradeChecks.Run(panel, Snap);
+                panel.Close();
+                return;
+            }
             void Call(string method, params object?[] input) =>
                 typeof(PanelWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(panel, input);
             Snap("Welcome");
@@ -178,6 +205,8 @@ internal static class Program
             panel.Input.Text = "Remind me to stretch in 20 minutes";
             Click(panel.Send);
             Snap("Proposal");
+            var bubble = panel.Messages.Children.OfType<Border>().First();
+            Verify(bubble.Child is TextBox own && own.SelectionBrush != bubble.Background, "visible text selection in own messages");
             Verify(panel.Messages.Children.OfType<WrapPanel>().Any(), "confirm controls");
             Click((Button)panel.Messages.Children.OfType<WrapPanel>().Last().Children[0]);
             Call("Tick", null, EventArgs.Empty);
@@ -236,6 +265,13 @@ internal static class Program
             Console.WriteLine("PASS Google chooser, email prefill, approval, cancellation and sign-in only");
             SkydiveChecks.CheckPanel(panel, prefs, google, () => signInUrl, Snap);
             SkydiveWatchChecks.CheckQueuedQuestion(panel.SkydiveView.Orchestrator);
+            ConversationRoutingChecks.Run(root.FullName);
+            SkydiveUpgradeChecks.Run(panel, Snap);
+            DrawingChecks.Run();
+            LiveNotesChecks.Run();
+            GeminiLiveChecks.Run();
+            DocumentToolChecks.Run();
+            LocalDeskChecks.Run();
             ProviderBrowserChecks.Run();
             googleStub.ProfileEmail = "testfixture@gmail.com";
             ComposerChecks.Run(panel, Snap, () => signInUrl);
@@ -307,9 +343,13 @@ internal static class Program
                 Snap("VisionAnswer");
                 Verify(panel.Mic.IsEnabled && answer.Contains("Blueberry", StringComparison.OrdinalIgnoreCase) && !panel.Messages.Children.OfType<WrapPanel>().Any(), "vision answer");
             }
-            panel.Dispose();
             panel.Close();
+            panel.Dispose();
         }
-        finally { root.Delete(true); }
+        finally
+        {
+            root.Delete(true);
+            app.Shutdown();
+        }
     }
 }

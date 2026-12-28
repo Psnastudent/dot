@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace Dot;
@@ -22,6 +23,8 @@ internal record MoveBatch(string Folder, SortMove[] Moves, string[] CreatedFolde
     public Dictionary<string, string> CreatedIds { get; init; } = [];
     public string[] CreatedFolders { get; init; } = CreatedFolders ?? [];
 }
+
+internal sealed record SortPreviewReport(SortMove[] Moves, string[] DeniedPaths);
 
 internal static class Organizer
 {
@@ -60,27 +63,43 @@ internal static class Organizer
         public Root(string input)
         {
             input = Path.TrimEndingDirectorySeparator(input);
-            if (!input.StartsWith(@"D:\", StringComparison.OrdinalIgnoreCase) || input.Length <= 3 ||
-                new DriveInfo(@"D:\").DriveType != DriveType.Fixed || input[3..].Split('\\').Any(part => !NameAllowed(part)))
-                throw new ArgumentException("Choose a regular folder on D:.");
+            if (input.Length < 4 || !char.IsAsciiLetter(input[0]) || input[1..3] != @":\" ||
+                input.Contains('/') || input.IndexOf(':', 2) >= 0 ||
+                new DriveInfo(input[..3]).DriveType != DriveType.Fixed || input[3..].Split('\\').Any(part => !NameAllowed(part)))
+                throw new ArgumentException("Choose a regular folder on a local drive (C: or D:).");
             Folder = Path.GetFullPath(input);
-            if (new[] { AppContext.BaseDirectory, @"D:\wt\Dot", @"D:\ollama_models", @"D:\Ollama", @"D:\Windows",
-                    @"D:\Program Files", @"D:\Program Files (x86)", @"D:\ProgramData", @"D:\WindowsApps" }
-                .Any(p => Inside(Folder, p) || Inside(p, Folder)))
-                throw new ArgumentException("Select a separate folder on D: outside Dot, applications and models.");
+            string drive = Folder[..3];
+            string[] protectedPaths = [
+                AppContext.BaseDirectory, @"D:\wt\Dot", @"D:\ollama_models", @"D:\Ollama",
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                Path.Combine(drive, "Windows"), Path.Combine(drive, "Program Files"),
+                Path.Combine(drive, "Program Files (x86)"), Path.Combine(drive, "ProgramData"),
+                Path.Combine(drive, "WindowsApps")
+            ];
+            if (protectedPaths.Where(p => !string.IsNullOrEmpty(p)).Any(p => Inside(Folder, p) || Inside(p, Folder)))
+                throw new ArgumentException("Select a separate folder on C: or D: outside Dot, Windows, applications and models.");
             try
             {
-                string path = @"D:\";
-                foreach (var part in Folder[3..].Split('\\'))
+                string path = drive;
+                var parts = Folder[3..].Split('\\');
+                for (int i = 0; i < parts.Length; i++)
                 {
-                    path = Path.Combine(path, part);
-                    parents.Add(new Node(path, true));
+                    path = Path.Combine(path, parts[i]);
+                    parents.Add(new Node(path, true, allowHiddenAncestor: i < parts.Length - 1));
                 }
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException)
+            {
+                Dispose();
+                throw new UnauthorizedAccessException("Windows denied access to this folder: " + Folder, e);
             }
             catch (Exception e) when (Skip(e))
             {
                 Dispose();
-                throw new ArgumentException("Choose an accessible local folder on D: without links or online-only files.", e);
+                throw new ArgumentException("Choose an accessible local folder on C: or D: without links or online-only files.", e);
             }
         }
 
@@ -93,10 +112,13 @@ internal static class Organizer
         return root.Folder;
     }
 
-    public static SortMove[] Preview(string input, DateTime before)
+    public static SortMove[] Preview(string input, DateTime before) => PreviewWithReport(input, before).Moves;
+
+    internal static SortPreviewReport PreviewWithReport(string input, DateTime before)
     {
         using var root = new Root(input);
         var list = new List<SortMove>();
+        var denied = new List<string>();
         foreach (var file in new DirectoryInfo(root.Folder).EnumerateFiles())
         {
             if (Category(file.Name) is not string group || !NameAllowed(file.Name) || file.Name.StartsWith('~') ||
@@ -119,29 +141,39 @@ internal static class Organizer
                 });
                 if (list.Count == Limit) break;
             }
-            catch (Exception ex) when (Skip(ex)) { }
+            catch (UnauthorizedAccessException) { denied.Add(file.Name); }
+            catch (IOException) { denied.Add(file.Name); }
+            catch (ArgumentException) { }
         }
-        return list.ToArray();
+        return new(list.ToArray(), denied.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
     }
 
-    public static MoveBatch Apply(string folder, SortMove[] preview)
+    // Never throw cancellation after a rename. The caller must always receive
+    // the exact inverse entries and folder identities for completed operations.
+    public static MoveBatch Apply(string folder, SortMove[] preview, CancellationToken ct = default)
     {
+        if (ct.IsCancellationRequested) return new(folder, [], []);
         using var root = new Root(folder);
         var created = new Dictionary<string,string>();
         var done = new List<SortMove>();
         foreach (var move in preview.Take(Limit))
+        {
+            if (ct.IsCancellationRequested) break;
             if (!move.Undo && TryMove(root, move, created) is { } inverse) done.Add(inverse);
+        }
         return new(root.Folder, done.ToArray(), created.Keys.ToArray()) { FolderId = root.Id, CreatedIds = created };
     }
 
-    public static MoveBatch Undo(MoveBatch batch)
+    public static MoveBatch Undo(MoveBatch batch, CancellationToken ct = default)
     {
+        if (ct.IsCancellationRequested) return batch;
         using var root = new Root(batch.Folder);
         if (root.Id != batch.FolderId) return batch;
         var remaining = new List<SortMove>();
         var created = new Dictionary<string,string>();
         foreach (var move in batch.Moves)
-            if (!move.Undo || TryMove(root, move, created) == null) remaining.Add(move);
+            if (ct.IsCancellationRequested || !move.Undo || TryMove(root, move, created) == null)
+                remaining.Add(move);
 
         // Never enumerate or remove a directory from an arbitrary saved path. Only
         // consider a direct category child with the exact identity we created.
@@ -149,11 +181,16 @@ internal static class Organizer
         {
             string path = Path.Combine(root.Folder, group);
             if (!batch.CreatedFolders.Contains(path) || !batch.CreatedIds.TryGetValue(path, out string? id)) continue;
+            if (ct.IsCancellationRequested || remaining.Any(m => m.Category == group))
+            {
+                created[path] = id;
+                continue;
+            }
             try
             {
                 using var dir = new Node(path, true, true);
                 if (dir.Id != id) continue;
-                if (!remaining.Any(m => m.Category == group) && !Directory.EnumerateFileSystemEntries(path).Any() &&
+                if (!Directory.EnumerateFileSystemEntries(path).Any() && !ct.IsCancellationRequested &&
                     SetFileInformationByHandle(dir.Handle, 4, [1], 1)) continue; // FileDispositionInfo, empty directory only
             }
             catch (FileNotFoundException) { continue; }
@@ -205,18 +242,20 @@ internal static class Organizer
         public readonly string Id;
         public readonly DateTime Modified;
         public readonly long ChangeTime, Size;
-        public Node(string path, bool directory, bool change = false)
+        public Node(string path, bool directory, bool change = false, bool allowHiddenAncestor = false)
         {
             const uint ReadAttributes = 0x80, Delete = 0x10000, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+            FileAttributes disallowed = allowHiddenAncestor ? (Risky & ~FileAttributes.Hidden) : Risky;
             Handle = CreateFileW(@"\\?\" + path, ReadAttributes | (change ? Delete : 0),
                 directory ? FileShare.ReadWrite : FileShare.Read, 0, 3, BackupSemantics | OpenReparsePoint, 0);
             try
             {
                 if (Handle.IsInvalid && Marshal.GetLastWin32Error() is 2 or 3) throw new FileNotFoundException();
+                if (Handle.IsInvalid && Marshal.GetLastWin32Error() == 5) throw new UnauthorizedAccessException("Access denied: " + path);
                 if (Handle.IsInvalid || !Basic(Handle, 0, out var info, Marshal.SizeOf<BasicInfo>()) ||
                     !Standard(Handle, 1, out var standard, Marshal.SizeOf<StandardInfo>()) ||
                     !Identity(Handle, 18, out var identity, Marshal.SizeOf<FileId>()) || identity.Number == Guid.Empty ||
-                    info.Attributes.HasFlag(FileAttributes.Directory) != directory || (info.Attributes & Risky) != 0 ||
+                    info.Attributes.HasFlag(FileAttributes.Directory) != directory || (info.Attributes & disallowed) != 0 ||
                     (!directory && (standard.Links != 1 || info.Attributes.HasFlag(FileAttributes.ReadOnly))))
                     throw new IOException("Unavailable or linked item.");
                 var actual = new StringBuilder(path.Length + 6);

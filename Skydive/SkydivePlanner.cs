@@ -38,7 +38,7 @@ internal sealed class SkydivePlanner
 
         string system =
             "You are Skydive inside Dot on Windows. Convert the user's speech (English or Tamil slang / Tanglish like pannu=do, podu=play, niruthu=stop, moodu=close, thirappu=open, anuppu=send, paaru=look, kora=lower) into ONE JSON object only.\n" +
-            "Allowed intents: type_text, key_action, click_target, scroll, open_app, close_app, switch_window, switch_profile, play_spotify, media_play, media_pause, media_next, media_prev, media_stop, volume_up, volume_down, volume_mute, web_search, whatsapp_open, whatsapp_send, email_send, email_read, calendar_read, google_login, ask_ai, explain_screen, chat.\n" +
+            "Allowed intents: type_text, key_action, click_target, highlight_target, scroll, open_app, close_app, switch_window, switch_profile, play_spotify, media_play, media_pause, media_next, media_prev, media_stop, volume_up, volume_down, volume_mute, web_search, whatsapp_open, whatsapp_send, email_send, email_read, calendar_read, google_login, ask_ai, explain_screen, chat.\n" +
             "Use click_target ONLY if the user clearly asks to click/press a named control. Otherwise use chat or another matching intent.\n" +
             $"For a short multi-step request, optionally return {{\"steps\":[...]}} with at most {MaxSteps} objects.\n" +
             "Use exact user words for recipient/body/text; never invent recipients or extra body sentences.\n" +
@@ -160,6 +160,7 @@ internal sealed class SkydivePlanner
             "key_action" when AllowedKeyTargets.Contains(target) =>
                 new SkydiveAction(SkydiveIntent.KeyAction, Target: target.ToLowerInvariant()),
             "click_target" when target.Length > 0 => new SkydiveAction(SkydiveIntent.ClickTarget, Target: target, Text: "left"),
+            "highlight_target" => new SkydiveAction(SkydiveIntent.HighlightTarget, Target: target.Length > 0 ? target : text),
             "scroll" => new SkydiveAction(SkydiveIntent.Scroll, Amount: text.Contains("up", StringComparison.OrdinalIgnoreCase) ? 360 : -360),
             "open_app" when target.Length > 0 => new SkydiveAction(SkydiveIntent.OpenApp, Target: target),
             "switch_window" when target.Length > 0 =>
@@ -171,7 +172,7 @@ internal sealed class SkydivePlanner
             "media_play" or "media_pause" or "media_play_pause" or "media_stop" or "media_next" or "media_prev"
                 or "volume_up" or "volume_down" or "volume_mute" =>
                 new SkydiveAction(SkydiveIntent.KeyAction, Target: intent),
-            "close_app" when target.Length > 0 => new SkydiveAction(SkydiveIntent.CloseApp, Target: AppCatalog.NormalizeAppAlias(target)),
+            "close_app" when target.Length > 0 => SkydiveParser.BuildCloseAction(target),
             "web_search" when text.Length > 0 => new SkydiveAction(SkydiveIntent.WebSearch, Text: text),
             "whatsapp_open" => new SkydiveAction(SkydiveIntent.WhatsAppOpen, Recipient: recipient.Length > 0 ? recipient : target),
             "whatsapp_send" when recipient.Length > 0 && body.Length > 0 => new SkydiveAction(
@@ -184,7 +185,7 @@ internal sealed class SkydivePlanner
             "ask_ai" when provider.Length > 0 && text.Length > 0 => new SkydiveAction(
                 SkydiveIntent.AskAiProvider, Provider: provider, Text: text),
             "explain_screen" => new SkydiveAction(SkydiveIntent.ExplainScreen, Text: text),
-            "chat" => new SkydiveAction(SkydiveIntent.ChatAnswer, Text: reply.Length > 0 ? reply : text),
+            "chat" when reply.Length > 0 || text.Length > 0 => new SkydiveAction(SkydiveIntent.ChatAnswer, Text: reply.Length > 0 ? reply : text),
             _ => null
         };
     }

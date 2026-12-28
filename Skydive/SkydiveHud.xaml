@@ -1,25 +1,34 @@
 <Window x:Class="Dot.Skydive.SkydiveHud"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Dot Skydive" Width="356" Height="64"
+        Title="Dot Skydive" Width="378" Height="70"
+        FontFamily="Segoe UI Variable Text, Segoe UI" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
         Background="Transparent" Topmost="True" ShowInTaskbar="False"
         ShowActivated="False" WindowStartupLocation="Manual">
-  <Border CornerRadius="22" Margin="6" Background="#F9F8FF" BorderBrush="#C1B7FF" BorderThickness="1.5">
+  <Border CornerRadius="20" Margin="6" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
     <Border.Effect>
-      <DropShadowEffect ShadowDepth="2" BlurRadius="14" Opacity="0.24" Color="#292442"/>
+      <DropShadowEffect ShadowDepth="2" BlurRadius="10" Opacity="0.23" Color="#101828"/>
     </Border.Effect>
     <DockPanel Margin="12,6,10,6">
-      <Ellipse x:Name="StateDot" Width="10" Height="10" Fill="#6744D9" Margin="0,0,9,0" VerticalAlignment="Center"/>
+      <Border x:Name="StateHalo" Width="22" Height="22" CornerRadius="11" Background="{DynamicResource Wash}" Margin="0,0,9,0" VerticalAlignment="Center">
+        <Ellipse x:Name="StateDot" Width="9" Height="9" Fill="{DynamicResource Accent}"/>
+      </Border>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-        <Button x:Name="HudMicButton" Style="{StaticResource Glyph}" Content="&#xE720;" ToolTip="Talk / Pause Skydive (Ctrl+Alt+V)" Click="MicClicked"/>
-        <Button x:Name="HudStopButton" Style="{StaticResource Glyph}" Content="&#xE71A;" ToolTip="Stop Skydive" Click="StopClicked"/>
-        <Button x:Name="HudExpandButton" Style="{StaticResource Glyph}" Content="&#xE740;" ToolTip="Open Skydive panel" Click="OpenClicked"/>
-        <Button Style="{StaticResource Glyph}" Content="&#xE711;" ToolTip="Hide HUD" Click="CloseClicked"/>
+        <Button x:Name="HudMicButton" Style="{StaticResource Glyph}" Content="&#xE720;" Foreground="{DynamicResource Accent}" AutomationProperties.Name="Talk / Pause Skydive (Ctrl+Alt+V)" Click="MicClicked"/>
+        <Button x:Name="HudStopButton" Content="Stop" FontSize="12" Padding="10,6" Margin="2,0,4,0" Foreground="{DynamicResource Danger}" Background="{DynamicResource DangerWash}" AutomationProperties.Name="Stop Skydive" Click="StopClicked"/>
+        <Button x:Name="HudExpandButton" Style="{StaticResource Glyph}" Content="&#xE740;" AutomationProperties.Name="Open Skydive panel" Click="OpenClicked"/>
+        <Button Style="{StaticResource Glyph}" Content="&#xE711;" AutomationProperties.Name="Hide HUD" Click="CloseClicked"/>
       </StackPanel>
       <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
-        <TextBlock x:Name="HudTitle" Text="Skydive Ready" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource Ink}" TextTrimming="CharacterEllipsis"/>
-        <TextBlock x:Name="HudSub" Text="Ctrl+Alt+V to talk" FontSize="11" Foreground="{StaticResource Secondary}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="HudTitle" Text="Skydive Ready" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="HudSub" Text="Ctrl+Alt+V to talk" FontSize="11.5" Foreground="{DynamicResource Secondary}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+        <Border x:Name="StepTrack" Height="3" Margin="0,4,0,0" Visibility="Collapsed" CornerRadius="2" Background="{DynamicResource Track}">
+          <Border CornerRadius="2" Background="{DynamicResource Primary}" RenderTransformOrigin="0,0">
+            <Border.RenderTransform><ScaleTransform x:Name="StepFill" ScaleX="0"/></Border.RenderTransform>
+          </Border>
+        </Border>
       </StackPanel>
     </DockPanel>
   </Border>

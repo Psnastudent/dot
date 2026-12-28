@@ -518,6 +518,23 @@ internal static class SkydiveChecks
             bool sent = SkydiveGoogleBridge.SendEmailAsync(google, null, "bob@example.test", "Hello", "Test body", default)
                 .GetAwaiter().GetResult();
             Check(sent && fakeGoogle.Writes == 1, "sends Gmail via GoogleService");
+            int gate = 0;
+            try
+            {
+                SkydiveGoogleBridge.SendEmailAsync(google, connectedEmail, "bob@example.test", "Hello", "Test body", default,
+                    () => { if (++gate == 2) throw new InvalidOperationException("expired after token"); }).GetAwaiter().GetResult();
+                throw new Exception("expired draft reached Google");
+            }
+            catch (InvalidOperationException ex) when (ex.Message == "expired after token") { }
+            Check(gate == 2 && fakeGoogle.Writes == 1, "late Gmail expiry stops the final write");
+            try
+            {
+                SkydiveGoogleBridge.SendEmailAsync(google, "missing@example.test", "bob@example.test",
+                    "Hello", "Test body", default).GetAwaiter().GetResult();
+                throw new Exception("sender silently replaced");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("sender changed")) { }
+            Check(fakeGoogle.Writes == 1, "an absent sender never falls back to another connected account");
 
             string gmailWeb = SkydiveGoogleBridge.BuildGmailWebComposeUrl("bob@example.test", "Hello", "Test body");
             Check(gmailWeb.StartsWith("https://mail.google.com/mail/?view=cm&fs=1", StringComparison.Ordinal) &&
@@ -538,7 +555,12 @@ internal static class SkydiveChecks
             changes.Commit();
             var stub = new StubAiHandler();
             using var api = new TextProvider(stub);
-            string answer = AiAppBridge.AskViaApiAsync("Claude", "Explain LINQ", prefs, api, default).GetAwaiter().GetResult();
+            var request = new SkydiveAction(SkydiveIntent.AskAiProvider, Provider: "Claude", Text: "Explain LINQ", UseApi: true,
+                ApiModel: AiAppBridge.PrepareApi("Claude", "Explain LINQ", prefs).Model,
+                CredentialId: prefs.ProviderKeyIds["Claude"], KeyVersion: AiAppBridge.KeyVersion(prefs.ReadProviderKey("Claude")));
+            var stamp = ApprovalStamp.Create(request);
+            string answer = AiAppBridge.AskViaApiAsync(request, prefs, api, default,
+                () => ActionPolicy.ValidateApproval(request, stamp)).GetAwaiter().GetResult();
             Check(answer.Contains("LINQ") && stub.LastUri.Contains("anthropic.com"), "routes Claude voice query to Anthropic API");
             Check(AiAppBridge.MapApiProvider("ChatGPT") == "OpenAI", "maps ChatGPT to OpenAI provider");
 
@@ -680,9 +702,17 @@ internal static class SkydiveChecks
             skydive.PendingSummaryText.Text.Contains("Sam B") && skydive.PendingSummaryText.Text.Contains("15550102"),
             "choice produces frozen preview, never a send");
         prefs.Skydive.Contacts["Sam B"] = "+15550000";
+        Hear("send it");
+        Check(engine.PendingAction?.Intent == SkydiveIntent.WhatsAppSend, "voice cannot send a WhatsApp draft");
         Hear("message Sam A saying a different message");
         Check(engine.PendingAction is { Destination.PhoneDigits: "15550102", Body: "meet at five" }, "no retargeting under approval");
-        Hear("cancel");
+        try
+        {
+            engine.ConfirmPendingAsync().GetAwaiter().GetResult();
+            throw new Exception("stale recipient was accepted");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("contact changed")) { }
+        Check(engine.PendingAction == null, "stale recipient invalidated before launch");
         Hear("message Anna Ya saying hi");
         Check(engine.PendingAction?.Destination?.DisplayName == "Ananyasri", "taught spelling in real preview");
         Hear("cancel");
@@ -694,6 +724,9 @@ internal static class SkydiveChecks
         Check(engine.PendingAction is { Sender: "alex@example.test", Recipient: "alex@example.test" }, "Gmail preview locks sender and recipient");
         Hear("send it");
         Check(engine.PendingAction?.Intent == SkydiveIntent.EmailSend, "Gmail waits for the approval button");
+        skydive.PendingSummaryText.Text = "Different draft";
+        Click(skydive.PendingApproveButton);
+        Check(engine.PendingAction == null && skydive.StatusLine.Text.Contains("preview changed"), "a tampered card cancels the action");
         Hear("cancel");
         Hear("ask Claude explain gravity");
         Check(engine.PendingAction is { Intent: SkydiveIntent.AskAiProvider, RequiresConfirmation: true, UseApi: false } &&
@@ -706,6 +739,8 @@ internal static class SkydiveChecks
         Check(engine.PendingAction is { Intent: SkydiveIntent.WebSearch, Text: "weather in chennai" }, "preview web search without opening browser");
         Hear("cancel");
         Check(AiAppBridge.MatchesDestination("ChatGPT", "chrome", "https://chatgpt.com/") &&
+            !AiAppBridge.MatchesDestination("Claude", "chrome", "https://claude.ai/login") &&
+            !AiAppBridge.MatchesDestination("Gemini", "chrome", "https://gemini.google.com/app?code=fixture") &&
             !AiAppBridge.MatchesDestination("ChatGPT", "chrome", "https://chatgpt.com.example.test/") &&
             !AiAppBridge.MatchesDestination("ChatGPT", "Codex", null) &&
             AiAppBridge.MatchesDestination("Claude", "claude", null), "do not send to another app or lookalike domain");

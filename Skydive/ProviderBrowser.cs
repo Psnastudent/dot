@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -272,9 +271,9 @@ internal sealed class ProviderBrowser : IDisposable
                     Title = "Sign in · Dot Virtual Browser",
                     ShowInTaskbar = false,
                     Topmost = true,
-                    Background = Brushes.White,
                     Content = popupHost
                 };
+                win.SetResourceReference(Window.BackgroundProperty, "WindowFill");
                 WindowPrivacy.Protect(win);
                 win.Closed += (_, _) =>
                 {

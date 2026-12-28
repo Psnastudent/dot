@@ -48,7 +48,7 @@ internal static class PersonalMemory
 {
     static readonly HashSet<string> Common = new(StringComparer.OrdinalIgnoreCase)
         { "how","can","have","what","you","your","who","does","that","the","where","when","which","was","this","and","for","are","but","with","tell","about","why","remember" };
-    static IEnumerable<string> Terms(string s) => Regex.Matches(s.ToLowerInvariant(), @"[\p{L}\p{N}]{3,}").Select(m => m.Value).Where(t => !Common.Contains(t));
+    static IEnumerable<string> Terms(string s) => Regex.Matches(s.ToLowerInvariant(), @"[\p{L}\p{N}][\p{L}\p{M}\p{N}]{2,}").Select(m => m.Value).Where(t => !Common.Contains(t));
 
     public static string Context(IEnumerable<string> memories, string question)
     {

@@ -2,7 +2,8 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Media;
+using System.Windows.Controls;
+using System.Windows.Shapes;
 
 namespace Dot.Skydive;
 
@@ -42,6 +43,14 @@ public partial class SkydiveHud : Window
                 return (detail[..colon].Trim(), detail[(colon + 1)..].Trim());
         }
 
+        if (state == SkydiveState.Thinking && !string.IsNullOrWhiteSpace(detail) &&
+            detail.Contains("window", StringComparison.OrdinalIgnoreCase))
+            return ("Watching…", detail);
+
+        if (state == SkydiveState.Idle && !string.IsNullOrWhiteSpace(detail) &&
+            detail.Contains("Chat mode", StringComparison.OrdinalIgnoreCase))
+            return ("Chat Only · Paused", detail);
+
         string title = state switch
         {
             SkydiveState.Listening => "Skydive Listening…",
@@ -51,22 +60,36 @@ public partial class SkydiveHud : Window
             SkydiveState.Acting => "Working…",
             SkydiveState.Speaking => "Speaking…",
             SkydiveState.Dictating => "Dictation Mode",
+            SkydiveState.Error => "Skydive paused",
             _ => "Skydive Ready"
         };
         string sub = string.IsNullOrWhiteSpace(detail) ? "Ctrl+Alt+V to talk" : detail;
         return (title, sub);
     }
 
+    internal static (string Text, string Fill) StateBrushes(SkydiveState state) => state switch
+    {
+        SkydiveState.Listening or SkydiveState.Dictating => ("Success", "SuccessWash"),
+        SkydiveState.Confirming => ("Warning", "WarningWash"),
+        SkydiveState.Error => ("Danger", "DangerWash"),
+        _ => ("Accent", "Wash")
+    };
+
     internal void UpdateStatus(SkydiveState state, string detail)
     {
         (HudTitle.Text, HudSub.Text) = FormatStatus(state, detail);
-        StateDot.Fill = state switch
+        var tone = StateBrushes(state);
+        StateDot.SetResourceReference(Shape.FillProperty, tone.Text);
+        StateHalo.SetResourceReference(Border.BackgroundProperty, tone.Fill);
+        StepTrack.Visibility = Visibility.Collapsed;
+        if (state == SkydiveState.Acting && HudTitle.Text.StartsWith("Step ", StringComparison.Ordinal) &&
+            HudTitle.Text[5..].Split('/') is [var current, var total] &&
+            int.TryParse(current, out int index) && int.TryParse(total, out int count) &&
+            index > 0 && index <= count)
         {
-            SkydiveState.Listening or SkydiveState.Dictating => new SolidColorBrush(Color.FromRgb(33, 150, 108)),
-            SkydiveState.Confirming => new SolidColorBrush(Color.FromRgb(210, 120, 20)),
-            SkydiveState.Speaking or SkydiveState.Acting => new SolidColorBrush(Color.FromRgb(103, 68, 217)),
-            _ => new SolidColorBrush(Color.FromRgb(125, 127, 150))
-        };
+            StepFill.ScaleX = (double)index / count;
+            StepTrack.Visibility = Visibility.Visible;
+        }
     }
 
     internal void ShowHud()

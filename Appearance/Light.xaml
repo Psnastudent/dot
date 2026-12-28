@@ -1,0 +1,30 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="WindowFill" Color="#F7F9FD"/>
+  <SolidColorBrush x:Key="Card" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="Sunken" Color="#E9EEF6"/>
+  <SolidColorBrush x:Key="ControlFill" Color="#E8EFF8"/>
+  <SolidColorBrush x:Key="Field" Color="#F5F8FC"/>
+  <SolidColorBrush x:Key="Ink" Color="#182238"/>
+  <SolidColorBrush x:Key="Secondary" Color="#53637B"/>
+  <SolidColorBrush x:Key="Line" Color="#D6E0ED"/>
+  <SolidColorBrush x:Key="Accent" Color="#1855BB"/>
+  <SolidColorBrush x:Key="Wash" Color="#E3EEFF"/>
+  <SolidColorBrush x:Key="Primary" Color="#245DCE"/>
+  <SolidColorBrush x:Key="OnPrimary" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="Success" Color="#096843"/>
+  <SolidColorBrush x:Key="SuccessWash" Color="#DEF6EB"/>
+  <SolidColorBrush x:Key="Warning" Color="#8B4907"/>
+  <SolidColorBrush x:Key="WarningWash" Color="#FFF0D9"/>
+  <SolidColorBrush x:Key="Danger" Color="#A92542"/>
+  <SolidColorBrush x:Key="DangerWash" Color="#FFE8ED"/>
+  <SolidColorBrush x:Key="Selected" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="Hover" Color="#D6E6FC"/>
+  <SolidColorBrush x:Key="Track" Color="#8594AB"/>
+  <SolidColorBrush x:Key="Scrim" Color="#65131D31"/>
+  <SolidColorBrush x:Key="Outline" Color="#B6C6DD"/>
+  <SolidColorBrush x:Key="HoverVeil" Color="#0D245DCE"/>
+  <Color x:Key="Shadow">#26364C</Color>
+  <Color x:Key="Glow">#44558BFF</Color>
+  <Color x:Key="ClearGlow">#00558BFF</Color>
+</ResourceDictionary>

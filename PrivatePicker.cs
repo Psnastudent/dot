@@ -65,7 +65,7 @@ internal sealed class PrivatePicker : Window
         WindowPrivacy.Protect(this);
         Topmost = true;
         Background = Brushes.Transparent;
-        Foreground = (Brush)FindResource("Ink");
+        SetResourceReference(ForegroundProperty, "Ink");
         FontFamily = owner.FontFamily;
         FontSize = 14;
         Width = 422;
@@ -76,8 +76,9 @@ internal sealed class PrivatePicker : Window
         var header = new StackPanel();
         header.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("Heading") });
         string filter = folder ? "Folders only" : types.Count == 0 ? "All files" : string.Join("  ", types);
-        header.Children.Add(new TextBlock { Text = filter, FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)FindResource("Violet"), FontSize = 12, Margin = new Thickness(0,5,0,3) });
+        var filterLabel = new TextBlock { Text = filter, FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0,5,0,3) };
+        filterLabel.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        header.Children.Add(filterLabel);
         header.Children.Add(new TextBlock { Text = "Local fixed drives only. No network paths, shortcuts, linked folders or online-only files.",
             Style = (Style)FindResource("Muted"), Margin = new Thickness(0,0,0,11) });
         var address = new DockPanel { Margin = new Thickness(0,0,0,9) };
@@ -108,8 +109,7 @@ internal sealed class PrivatePicker : Window
         ScrollViewer.SetVerticalScrollBarVisibility(items, ScrollBarVisibility.Auto);
         AutomationProperties.SetName(items, folder ? "Folders" : "Folders and matching files");
         body.Children.Add(new Border { Style = (Style)FindResource("Box"), Padding = new Thickness(5), Margin = new Thickness(0), Child = items });
-        Content = new Border { Child = body, Background = Brushes.White, CornerRadius = new CornerRadius(19),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(193,183,255)), BorderThickness = new Thickness(2), Padding = new Thickness(17) };
+        Content = new Border { Child = body, Style = (Style)FindResource("DialogFrame") };
 
         Loaded += (_,_) => { path.Text = initial; Open(false); path.Focus(); path.SelectAll(); };
         Closed += (_,_) => { listing?.Cancel(); listing = null; };
@@ -171,7 +171,7 @@ internal sealed class PrivatePicker : Window
     void Message(string text, bool error = false)
     {
         status.Text = text;
-        status.Foreground = error ? Brushes.SaddleBrown : (Brush)FindResource("Secondary");
+        status.SetResourceReference(TextBlock.ForegroundProperty, error ? "Warning" : "Secondary");
     }
 
     // Validate each component from the drive outwards before accessing its children.
@@ -241,8 +241,10 @@ internal sealed class PrivatePicker : Window
             foreach (var entry in rows.Take(Limit))
             {
                 var label = new TextBlock { TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-                label.Inlines.Add(new TextRun(entry.Folder ? "\uE8B7  " : "\uE8A5  ")
-                    { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Foreground = (Brush)FindResource("Violet") });
+                var glyph = new TextRun(entry.Folder ? "\uE8B7  " : "\uE8A5  ")
+                    { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets") };
+                glyph.SetResourceReference(TextRun.ForegroundProperty, "Accent");
+                label.Inlines.Add(glyph);
                 label.Inlines.Add(new TextRun(entry.Name));
                 var row = new ListBoxItem { Content = label, Padding = new Thickness(7,5,7,5), Tag = Path.Combine(target, entry.Name) };
                 TextSearch.SetText(row, entry.Name);

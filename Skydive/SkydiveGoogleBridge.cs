@@ -46,13 +46,17 @@ internal static class SkydiveGoogleBridge
         string to,
         string subject,
         string body,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action? verifyApproval = null)
     {
         string sender = FindAccount(google, preferredAccount, a => google.CanWrite(a, mail: true))
             ?? throw new InvalidOperationException("Sign in with Google inside Skydive with Gmail send access first.");
+        if (!string.IsNullOrEmpty(preferredAccount) && preferredAccount != "*" && sender != preferredAccount)
+            throw new InvalidOperationException("The approved Gmail sender changed. Review a new draft.");
         string cleanSubject = string.IsNullOrWhiteSpace(subject) ? "Quick note" : subject.Trim();
         var draft = GoogleDraft.Mail(sender, to, cleanSubject, body);
-        return await google.SubmitAsync(draft, _ => true, ct).ConfigureAwait(false);
+        verifyApproval?.Invoke();
+        return await google.SubmitAsync(draft, _ => true, ct, verifyApproval).ConfigureAwait(false);
     }
 
     internal static async Task<string> ReadAsync(
@@ -71,7 +75,7 @@ internal static class SkydiveGoogleBridge
     {
         string r = Uri.EscapeDataString((to ?? "").Trim());
         string s = Uri.EscapeDataString((subject ?? "").Trim());
-        string b = Uri.EscapeDataString((body ?? "").Trim());
+        string b = Uri.EscapeDataString(body ?? "");
         return $"https://mail.google.com/mail/?view=cm&fs=1&to={r}&su={s}&body={b}";
     }
 }

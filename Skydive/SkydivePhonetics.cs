@@ -33,13 +33,21 @@ internal static class SkydivePhonetics
         ("முந்தைய பாட்டு", "munnadi pattu"),
         ("பாட்டு போடு", "pattu podu"),
         ("பாட்டுப் போடு", "pattu podu"),
+        ("பாட்டுபோடு", "pattu podu"),
         ("பட்டு போடு", "pattu podu"),
         ("பாட்டு பிளே பண்ணு", "pattu play pannu"),
         ("பாட்டு நிறுத்து", "pattu niruthu"),
+        ("பாட்டினிருத்து", "pattu niruthu"),
+        ("பாட்டி நிருத்து", "pattu niruthu"),
+        ("பாட்டுநிறுத்து", "pattu niruthu"),
         ("பாடல் போடு", "pattu podu"),
         ("ப்ளே பண்ணு", "play pannu"),
         ("நிறுத்து", "niruthu"),
         ("ஓபன் பண்ணு", "open pannu"),
+        ("குரோம் திற", "chrome open pannu"),
+        ("குறும் திற", "chrome open pannu"),
+        ("குறும் திரை", "chrome open pannu"),
+        ("க்ரோம் திற", "chrome open pannu"),
         ("திற", "open pannu"),
         ("மூடு", "close pannu"),
         ("க்ளோஸ் பண்ணு", "close pannu"),
@@ -64,7 +72,10 @@ internal static class SkydivePhonetics
                 text = text.Replace(tamil, roman, StringComparison.Ordinal);
 
         // App & Chrome profile recognition fixes (frequent Indian-English Whisper mishearings)
+        text = Regex.Replace(text, @"^(?:wapan|oopan|opan|openin)\s+(?=.+)", "open ", Opt);
+        text = Regex.Replace(text, @"\bprofiling\b", "profile in", Opt);
         text = Regex.Replace(text, @"\b(?:propine|profying|profyle|propile|pro\s+file|pro\s+fine|bro\s+file|bro\s+fine)\b", "profile", Opt);
+        text = Regex.Replace(text, @"\b(?:accounnt|acount|accnt)\b", "account", Opt);
         text = Regex.Replace(text, @"\b(?:sportify|spot\s+ify|spoti\s+fy|spotifi|spot\s+if\s+i)(?:ah|a)?\b", "spotify", Opt);
         text = Regex.Replace(text, @"\byou\s+tube(?:ah|a)?\b", "youtube", Opt);
         text = Regex.Replace(text, @"\b(?:chat\s+g\s*p\s*t|chat\s+dbt|chat\s+gpd|sad\s+gpt)(?:ah|a)?\b", "chatgpt", Opt);
@@ -72,7 +83,8 @@ internal static class SkydivePhonetics
         text = Regex.Replace(text, @"\b(?:claud|clawed|clod)\b", "claude", Opt);
         text = Regex.Replace(text, @"\bjemini\b", "gemini", Opt);
         text = Regex.Replace(text, @"\b(?:whatsap|vatsap|whatsappp)(?:ah|a)?\b", "whatsapp", Opt);
-        text = Regex.Replace(text, @"\bchrom(?:aa|a)\b", "chrome", Opt);
+        text = Regex.Replace(text, @"\b(?:chrom(?:aa|a)|krumm|krum|chroom|croam|crumb)\b", "chrome", Opt);
+        text = Regex.Replace(text, @"\b(?:scrawl|crawl|skroll)\s+(?<dir>up|down)\b", "scroll ${dir}", Opt);
         text = Regex.Replace(text, @"\b(?<lead>open|launch|start|close|go to|message|msg|chat|on|in|ku)\s+what'?s\s+up\b", "${lead} whatsapp", Opt);
         text = Regex.Replace(text, @"\bwhat'?s\s+up\s+(?<tail>open|close|message|msg|chat|la|ku|anuppu|pannu)\b", "whatsapp ${tail}", Opt);
 
@@ -85,7 +97,7 @@ internal static class SkydivePhonetics
         text = Regex.Replace(text, @"\b(?:s[aã]o\s*nde?|sao\s*nd[ae]?|sound(?:u|a|e)?|satham)\s+(?:ah\s+)?(?:kore|korai|kora|kurai|kura)\b", "sound kora", Opt);
         text = Regex.Replace(text, @"\b(?:panno|pano|pannunga|pannuda|panu)\b", "pannu", Opt);
         text = Regex.Replace(text, @"\b(?:podo|podunga|poduda|podu da)\b", m => m.Value.Contains("da", StringComparison.OrdinalIgnoreCase) ? "podu da" : "podu", Opt);
-        text = Regex.Replace(text, @"\b(?:niruthunga|nirthu|neruthu|neeruthu|nirothu)\b", "niruthu", Opt);
+        text = Regex.Replace(text, @"\b(?:niruthunga|nirthu|neruthu|nerothu|nerutthu|nurutthu|naruthu|neeruthu|nirothu)\b", "niruthu", Opt);
         text = Regex.Replace(text, @"\b(?:aduthu|adhutha|aduthe|adutta|adutha)\b", "adutha", Opt);
         text = Regex.Replace(text, @"\b(?:munnadi|munadi|munnadhi|munthaya)\b", "munnadi", Opt);
         text = Regex.Replace(text, @"\b(?:pinnadi|pinadi|pinnadhi)\b", "pinnadi", Opt);

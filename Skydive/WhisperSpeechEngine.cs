@@ -3,14 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 using Dot.Assistant;
-using NAudio.Wave;
 using Whisper.net;
 
 namespace Dot.Skydive;
@@ -21,7 +18,7 @@ internal sealed record WhisperModelOption(string FileName, string DisplayName, s
 internal sealed class WhisperSpeechEngine : IDisposable
 {
     internal const string DefaultPrompt =
-        "Dot, Chrome, Spotify, WhatsApp, song, pattu, play pannu, pattu podu, adutha pattu, niruthu, open pannu, close pannu, moodu, anuppu, volume kora, athigam pannu.";
+        "Dot, Chrome, Spotify, WhatsApp, pattu podu, open pannu, close pannu, niruthu, scroll.";
 
     internal static readonly WhisperModelOption[] SupportedModels =
     [
@@ -70,14 +67,20 @@ internal sealed class WhisperSpeechEngine : IDisposable
 
     private readonly string explicitPath;
     private readonly Func<string>? selectedModelName;
+    internal delegate Task CaptureSource(string id, Action? ready, Func<short[], bool> process, CancellationToken ct, CancellationToken finish);
+    private readonly CaptureSource captureSource = AudioInput.CaptureAsync;
+    private readonly Func<float[], CancellationToken, Task<string>>? previewDecoder;
     private readonly SemaphoreSlim modelGate = new(1, 1);
     private WhisperFactory? factory;
     private string? loadedPath;
-    private bool disposed;
+    private volatile bool disposed;
 
-    internal WhisperSpeechEngine(string? modelPath = null)
+    internal WhisperSpeechEngine(string? modelPath = null, CaptureSource? capture = null,
+        Func<float[], CancellationToken, Task<string>>? previewDecoder = null)
     {
         explicitPath = modelPath ?? "";
+        if (capture != null) captureSource = capture;
+        this.previewDecoder = previewDecoder;
     }
 
     internal WhisperSpeechEngine(Func<string> selectedModel)
@@ -195,64 +198,136 @@ internal sealed class WhisperSpeechEngine : IDisposable
         }
     }
 
-    internal async Task<float[]> CaptureUtteranceAsync(Action? ready, Action<int>? level,
-        TimeSpan initialSilenceTimeout, CancellationToken ct, int focusMode = 1)
+    internal static IReadOnlyList<MicrophoneOption> Microphones() => AudioInput.Enumerate();
+
+    internal Task<float[]> CaptureUtteranceAsync(Action? ready, Action<int>? level,
+        TimeSpan initialSilenceTimeout, CancellationToken ct, int focusMode = 1,
+        string microphoneId = "", ConversationLanguage? language = null, Action<string>? preview = null,
+        Action<int>? endpointMs = null, Action? interrupt = null, Func<int>? outputLevel = null) =>
+        Task.Run(() => CaptureAsync(ready, level, initialSilenceTimeout, ct, focusMode, microphoneId,
+            language, preview, endpointMs, interrupt, outputLevel, null, default), ct);
+
+    internal Task CaptureNotesAsync(Action ready, Action<int> level, Action<string>? preview,
+        Action<string> final, Action<int> endpointMs, Action<int> recognitionMs, string microphoneId,
+        ConversationLanguage language, int focusMode, CancellationToken ct, CancellationToken finish = default) =>
+        Task.Run(async () =>
+        {
+            if (!ConversationReady(language))
+                throw new InvalidOperationException("Download the selected multilingual voice model in Skydive before taking live notes.");
+            await using var notes = new AudioNotes((audio, token) => TranscribeConversationAsync(audio, language, token, notes: true),
+                final, recognitionMs, ct);
+            try
+            {
+                await CaptureAsync(ready, level, TimeSpan.Zero, ct, focusMode, microphoneId, language, preview,
+                    endpointMs, null, null, notes, finish).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Flush accepted phrases on Stop, overload and device loss. Mute
+                // and lock revoke the recording token and must never publish more.
+                if (!ct.IsCancellationRequested) await notes.FinishAsync().ConfigureAwait(false);
+            }
+        }, ct);
+
+    private readonly SemaphoreSlim micGate = new(1, 1);
+
+    private async Task<float[]> CaptureAsync(Action? ready, Action<int>? level, TimeSpan timeout,
+        CancellationToken ct, int focusMode, string microphoneId, ConversationLanguage? language,
+        Action<string>? preview, Action<int>? endpointMs, Action? interrupt, Func<int>? outputLevel,
+        AudioNotes? notes, CancellationToken finish)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        ct.ThrowIfCancellationRequested();
-
-        var frames = Channel.CreateBounded<byte[]>(32);
-        using var mic = new WaveInEvent
-        {
-            WaveFormat = new WaveFormat(16_000, 16, 1),
-            BufferMilliseconds = 40,
-            NumberOfBuffers = 4
-        };
-        mic.DataAvailable += (_, e) =>
-        {
-            if (e.BytesRecorded <= 0) return;
-            var copy = new byte[e.BytesRecorded];
-            Buffer.BlockCopy(e.Buffer, 0, copy, 0, e.BytesRecorded);
-            frames.Writer.TryWrite(copy);
-        };
-        mic.RecordingStopped += (_, e) => frames.Writer.TryComplete(e.Exception);
-
-        var vad = new VadSegmenter(sampleRate: 16_000, preRollFrames: 12, endSilenceMs: 850, maxSeconds: 25, focusMode: focusMode);
-        long startTick = Environment.TickCount64;
-        long timeoutMs = (long)Math.Max(3000, initialSilenceTimeout.TotalMilliseconds);
-        long nextLevelTick = 0;
-        bool heardSpeech = false;
-
+        await micGate.WaitAsync(ct).ConfigureAwait(false);
+        var vad = new VadSegmenter(focusMode: focusMode, adaptive: true, preRollFrames: language != null ? 20 : 16,
+            maxSeconds: notes == null ? 25 : 16);
         try
         {
-            mic.StartRecording();
-            ready?.Invoke();
-
-            await foreach (var raw in frames.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+            ct.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(disposed, this);
+            Task<string> DecodePreview(float[] audio, CancellationToken token)
+            {
+                string path = language is { } lang ? ConversationPath(lang) : ModelPath;
+                string code = language is { } pref ? ConversationLanguageCode(pref) : IsEnglishOnlyModel(path) ? "en" : "auto";
+                return DecodeAsync(audio, path, code, null, false, token, partial: true);
+            }
+            await using var interim = preview == null ? null : new AudioPreview(previewDecoder ?? DecodePreview, preview, ct);
+            var echo = interrupt == null ? null : new PlaybackGate();
+            long start = Environment.TickCount64, nextMeter = 0;
+            long initialSamples = 0;
+            bool silenceTimeout = false;
+            float[] utterance = [];
+            bool ProcessFrame(short[] samples)
             {
                 ct.ThrowIfCancellationRequested();
-                var samples = MemoryMarshal.Cast<byte, short>(raw.AsSpan());
+                notes?.Check();
                 long now = Environment.TickCount64;
-                if (now >= nextLevelTick)
+                int volume = vad.ComputeFocusedLevelPercent(samples);
+                if (now >= nextMeter)
                 {
-                    nextLevelTick = now + 70;
-                    level?.Invoke(vad.ComputeFocusedLevelPercent(samples));
+                    level?.Invoke(volume);
+                    nextMeter = now + 70;
+                }
+                if (interrupt != null && !echo!.Allow(volume, outputLevel?.Invoke() ?? 0))
+                    Array.Clear(samples);
+                var state = vad.Accept(samples);
+                if (state == VadState.Silent)
+                {
+                    if (notes != null) return false;
+                    initialSamples += samples.Length;
+                    silenceTimeout = !vad.HasPendingOnset &&
+                        Math.Max(now - start, initialSamples / 16) >= Math.Max(timeout.TotalMilliseconds, 3000);
+                    return silenceTimeout;
+                }
+                if (interrupt != null)
+                {
+                    interrupt();
+                    interrupt = null;
+                }
+                if (state == VadState.Speaking)
+                {
+                    if (notes?.IsBusy != true) interim?.Update(vad);
+                    return false;
+                }
+                interim?.Cancel();
+                if (state == VadState.Truncated && notes == null)
+                    throw new IncompleteUtteranceException("That phrase ran past the recording limit. Please repeat it in shorter steps.");
+                if (state == VadState.Completed) endpointMs?.Invoke(vad.SilenceMs);
+                if (notes == null)
+                {
+                    utterance = vad.TakeFloat32();
+                    return true;
                 }
 
-                var state = vad.Accept(samples);
-                if (state == VadState.Speaking) heardSpeech = true;
-                if (state == VadState.Completed)
-                    return vad.TakeFloat32();
-
-                if (!heardSpeech && now - startTick > timeoutMs)
-                    return [];
+                // Carry a short overlap only across a forced duration cut. Natural
+                // pauses may contain intentional repetitions, which must survive.
+                bool cut = state == VadState.Truncated && vad.SilenceMs < 200;
+                notes.Post(vad.TakeFloat32(), cut);
+                return false;
             }
-            return heardSpeech ? vad.TakeFloat32() : [];
+
+            try
+            {
+                await captureSource(microphoneId, ready, ProcessFrame, ct, finish).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                Array.Clear(utterance);
+                throw;
+            }
+            if (notes == null && !silenceTimeout && utterance.Length == 0)
+                throw new IncompleteUtteranceException("Recording ended before the end of your phrase. Please repeat the whole request.");
+            if (notes != null && vad.HasVoice)
+            {
+                interim?.Cancel();
+                notes.Post(vad.TakeFloat32(), false);
+            }
+            return utterance;
         }
         finally
         {
-            frames.Writer.TryComplete();
-            try { mic.StopRecording(); } catch { /* ignore stop errors during teardown */ }
+            vad.Reset();
+            micGate.Release();
         }
     }
 
@@ -276,9 +351,14 @@ internal sealed class WhisperSpeechEngine : IDisposable
 
     // The same factory is reused for subsequent turns. Conversation never receives
     // the contacts, app names or command vocabulary used by the automation recognizer.
-    internal Task<string> TranscribeConversationAsync(float[] samples16k, ConversationLanguage language, CancellationToken ct) =>
+    internal Task<string> TranscribeConversationAsync(float[] samples16k, ConversationLanguage language, CancellationToken ct, bool notes = false) =>
         DecodeAsync(samples16k, ConversationPath(language), ConversationLanguageCode(language),
-            language == ConversationLanguage.Tamil ? "தமிழில் இயல்பான உரையாடல்." : null, commandMode: false, ct);
+            language switch
+            {
+                ConversationLanguage.Tamil => "தமிழில் இயல்பான உரையாடல்.",
+                ConversationLanguage.Tanglish => "தமிழ் மற்றும் English.",
+                _ => null
+            }, commandMode: false, ct, notes: notes);
 
     internal Task<string> TranscribeAsync(float[] samples16k, string? promptHint, CancellationToken ct)
     {
@@ -288,7 +368,7 @@ internal sealed class WhisperSpeechEngine : IDisposable
     }
 
     private async Task<string> DecodeAsync(float[] samples16k, string path, string language,
-        string? prompt, bool commandMode, CancellationToken ct)
+        string? prompt, bool commandMode, CancellationToken ct, bool partial = false, bool notes = false)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ct.ThrowIfCancellationRequested();
@@ -304,9 +384,11 @@ internal sealed class WhisperSpeechEngine : IDisposable
         await modelGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ct.ThrowIfCancellationRequested();
+            ObjectDisposedException.ThrowIf(disposed, this);
             if (factory == null || !string.Equals(loadedPath, path, StringComparison.OrdinalIgnoreCase))
             {
-                factory?.Dispose();
+                ClearFactory();
                 factory = WhisperFactory.FromPath(path);
                 loadedPath = path;
             }
@@ -316,25 +398,37 @@ internal sealed class WhisperSpeechEngine : IDisposable
                 .WithLanguage(language)
                 .WithThreads(threads)
                 .WithNoContext()
-                .WithSingleSegment()
-                .WithBeamSearchSamplingStrategy(b => b.WithBeamSize(2))
                 .WithTemperature(0.0f)
                 .WithProbabilities()
                 .WithNoSpeechThreshold(0.50f)
                 .WithLogProbThreshold(-0.90f);
+            if (partial)
+            {
+                builder.WithGreedySamplingStrategy(g => g.WithBestOf(1)).WithTemperatureInc(0)
+                    .WithSingleSegment().WithMaxTokensPerSegment(96).WithAudioContextSize(512);
+            }
+            else
+            {
+                builder.WithBeamSearchSamplingStrategy(b => b.WithBeamSize(2));
+                if (commandMode || samples16k.Length <= 4 * 16000) builder.WithSingleSegment();
+                // Limit only short utterances on the quantized multilingual base
+                // model. Preserve beam search, all samples and full context for
+                // long dictation, arbitrary custom models and command recognition.
+                if (!commandMode && samples16k.Length <= 4 * 16000 &&
+                    Path.GetFileName(path).Equals("ggml-base-q5_1.bin", StringComparison.OrdinalIgnoreCase))
+                    builder.WithAudioContextSize(768);
+            }
             if (!string.IsNullOrEmpty(prompt)) builder.WithPrompt(prompt);
 
             await using var processor = builder.Build();
-            var sb = new StringBuilder();
+            var transcript = new FinalTranscript(allowFragments: partial || notes);
             await foreach (var seg in processor.ProcessAsync(samples16k, ct).ConfigureAwait(false))
             {
                 ct.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(seg.Text)) continue;
-                if (IsLikelyNoiseHallucination(seg.Text, seg.Probability, seg.NoSpeechProbability, commandMode)) continue;
-                if (sb.Length > 0) sb.Append(' ');
-                sb.Append(seg.Text.Trim());
+                transcript.Add(seg.Text, seg.Probability, seg.NoSpeechProbability, commandMode);
             }
-            return CleanTranscript(sb.ToString());
+            ct.ThrowIfCancellationRequested();
+            return transcript.Finish();
         }
         finally
         {
@@ -374,46 +468,41 @@ internal sealed class WhisperSpeechEngine : IDisposable
         return false;
     }
 
+    private static readonly Regex Annotation = new(@"\[[^\]]+\]|\((?:music|silence|applause|laughter|noise)[^)]*\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static bool ContainsAnnotation(string raw) => Annotation.IsMatch(raw);
+
     internal static string CleanTranscript(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";
-        string cleaned = Regex.Replace(raw, @"\[[^\]]+\]|\((?:music|silence|applause|laughter|noise)[^)]*\)", "",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        string cleaned = Annotation.Replace(raw, "");
         cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
         return cleaned;
     }
 
-    internal void UnloadModel()
+    private void ClearFactory()
     {
-        if (!modelGate.Wait(0)) return;
-        try
-        {
-            factory?.Dispose();
-            factory = null;
-            loadedPath = null;
-        }
-        finally
-        {
-            modelGate.Release();
-        }
+        factory?.Dispose();
+        factory = null;
+        loadedPath = null;
     }
+
+    internal void UnloadModel() => _ = ReleaseFactoryAsync();
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
-        if (modelGate.Wait(TimeSpan.FromSeconds(2)))
-        {
-            try
-            {
-                factory?.Dispose();
-                factory = null;
-            }
-            finally
-            {
-                modelGate.Release();
-            }
-        }
-        modelGate.Dispose();
+        // A native decode can still be unwinding. Never block WPF or dispose
+        // a semaphore underneath its finally/release path.
+        _ = ReleaseFactoryAsync();
+    }
+
+    private async Task ReleaseFactoryAsync()
+    {
+        await modelGate.WaitAsync().ConfigureAwait(false);
+        try { ClearFactory(); }
+        finally { modelGate.Release(); }
     }
 }

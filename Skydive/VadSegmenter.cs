@@ -7,7 +7,8 @@ internal enum VadState
 {
     Silent,
     Speaking,
-    Completed
+    Completed,
+    Truncated
 }
 
 /// <summary>Voice-band filtered adaptive VAD with room noise gating and clarity normalization for 16 kHz PCM16 audio.</summary>
@@ -17,6 +18,7 @@ internal sealed class VadSegmenter
     private readonly int preRollLimit;
     private readonly int endSilenceSamples;
     private readonly int maxUtteranceSamples;
+    private readonly bool adaptive;
 
     private readonly double minVoiceRms;
     private readonly double snrMultiplier;
@@ -38,17 +40,26 @@ internal sealed class VadSegmenter
     private int activeVoiceFrames;
     private double peakVoiceRms;
     private int silenceSamples;
+    private int longestPause;
     private bool speaking;
+
+    internal int SilenceMs => silenceSamples * 1000 / sampleRate;
+    internal int CapturedSamples => captured.Count;
+    internal bool AtLimit => captured.Count >= maxUtteranceSamples;
+    internal bool HasVoice => activeVoiceFrames >= minActiveVoiceFrames;
+    internal bool HasPendingOnset => !speaking && consecutiveSpeech > 0;
 
     internal VadSegmenter(
         int sampleRate = 16_000,
         int preRollFrames = 12,
         int endSilenceMs = 850,
         int maxSeconds = 25,
-        int focusMode = 1)
+        int focusMode = 1,
+        bool adaptive = false)
     {
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate));
         this.sampleRate = sampleRate;
+        this.adaptive = adaptive;
         preRollLimit = Math.Max(1, preRollFrames);
         endSilenceSamples = sampleRate * Math.Clamp(endSilenceMs, 250, 3000) / 1000;
         maxUtteranceSamples = sampleRate * Math.Clamp(maxSeconds, 3, 60);
@@ -56,9 +67,9 @@ internal sealed class VadSegmenter
         int mode = Math.Clamp(focusMode, 0, 2);
         (minVoiceRms, snrMultiplier, requiredOnsetFrames, minActiveVoiceFrames, minVoiceBandRatio) = mode switch
         {
-            0 => (0.015, 2.7, 2, 4, 0.27), // Quiet room / soft voice
-            2 => (0.042, 4.0, 4, 6, 0.44), // Strict / noisy room or fan
-            _ => (0.024, 3.3, 3, 5, 0.34)  // Focused default: rejects room hum and distant noise
+            0 => (0.015, 2.7, 2, 4, 0.25), // Quiet room / soft voice
+            2 => (0.042, 4.0, 3, 5, 0.42), // Strict / noisy room or fan
+            _ => (0.022, 3.1, 2, 4, 0.30)  // Focused default: preserves initial consonants while rejecting hum
         };
 
         hpFilter = Biquad.HighPass(sampleRate, cutoffHz: 105.0, q: 0.7071);
@@ -110,8 +121,10 @@ internal sealed class VadSegmenter
         double voiceRms = Math.Sqrt(voiceSum / samples.Length);
         double bandRatio = voiceRms / Math.Max(rawRms, 1e-5);
 
-        // Calibrate room baseline on the first 3 frames (~120 ms) before allowing onset.
-        if (!speaking && calibrationCount < 3)
+        // Ignore an immediate strong speech-band onset when estimating the room floor,
+        // even when non-adaptive command capture starts mid-breath right on frame 0.
+        if (!speaking && calibrationCount < 3 &&
+            !(voiceRms >= minVoiceRms && bandRatio >= minVoiceBandRatio * 0.80))
         {
             calibrationCount++;
             calibrationSum += voiceRms;
@@ -121,14 +134,14 @@ internal sealed class VadSegmenter
         }
 
         double onsetThreshold = Math.Max(minVoiceRms, noiseFloor * snrMultiplier);
-        double holdThreshold = Math.Max(minVoiceRms * 0.68, noiseFloor * (snrMultiplier * 0.70));
+        double holdThreshold = Math.Max(minVoiceRms * 0.65, noiseFloor * (snrMultiplier * 0.68));
 
         bool isVoiceOnset = voiceRms >= onsetThreshold && bandRatio >= minVoiceBandRatio;
-        bool isVoiceHold = voiceRms >= holdThreshold && bandRatio >= minVoiceBandRatio * 0.78;
+        bool isVoiceHold = voiceRms >= holdThreshold && bandRatio >= minVoiceBandRatio * 0.76;
 
         if (!speaking)
         {
-            if (isVoiceOnset)
+            if (isVoiceOnset || (adaptive && consecutiveSpeech > 0 && isVoiceHold))
             {
                 consecutiveSpeech++;
                 PushPreRoll(hpSamples, active: true);
@@ -147,7 +160,12 @@ internal sealed class VadSegmenter
             }
 
             consecutiveSpeech = 0;
-            noiseFloor = Math.Clamp(noiseFloor * 0.94 + voiceRms * 0.06, 0.004, 0.060);
+            // Asymmetric ambient floor tracking: decay down rapidly in quiet gaps; adapt up
+            // slowly only on non-speech frames so opening syllables aren't masked.
+            bool lowBand = bandRatio >= minVoiceBandRatio * 0.55 && bandRatio < 0.55 &&
+                voiceRms >= minVoiceRms && voiceRms > noiseFloor * 1.8;
+            double rate = voiceRms < noiseFloor ? 0.16 : adaptive && lowBand ? 0.0025 : isVoiceHold ? 0.006 : 0.05;
+            noiseFloor = Math.Clamp(noiseFloor + (voiceRms - noiseFloor) * rate, 0.003, 0.055);
             PushPreRoll(hpSamples, active: false);
             return VadState.Silent;
         }
@@ -156,6 +174,7 @@ internal sealed class VadSegmenter
         {
             activeVoiceFrames++;
             if (voiceRms > peakVoiceRms) peakVoiceRms = voiceRms;
+            longestPause = Math.Max(longestPause, silenceSamples);
             silenceSamples = 0;
             AppendFrame(hpSamples, keepFullVolume: true, isSpeech: true);
         }
@@ -166,7 +185,11 @@ internal sealed class VadSegmenter
             AppendFrame(hpSamples, keepFullVolume: silenceSamples <= sampleRate / 6, isSpeech: false);
         }
 
-        if (captured.Count >= maxUtteranceSamples || silenceSamples >= endSilenceSamples)
+        bool endedNaturally = silenceSamples >= EndpointSamples();
+        // A duration cap only bounds memory. It cannot prove that the user
+        // finished talking, even when the last few frames were quiet.
+        if (AtLimit && !endedNaturally) return VadState.Truncated;
+        if (endedNaturally)
         {
             if (activeVoiceFrames < minActiveVoiceFrames ||
                 peakVoiceRms < Math.Max(minVoiceRms * 1.10, noiseFloor * snrMultiplier))
@@ -180,23 +203,64 @@ internal sealed class VadSegmenter
         return VadState.Speaking;
     }
 
+    private int EndpointSamples()
+    {
+        if (!adaptive) return endSilenceSamples;
+        // Fast endpoint for fluent, clearly audible speech. A hesitation, a longer
+        // sentence or a soft signal earns a larger gap before committing the turn.
+        int tail = captured.Count - silenceSamples > sampleRate * 4 ||
+            peakVoiceRms < minVoiceRms * 1.65 ? endSilenceSamples : sampleRate * 680 / 1000;
+        return Math.Min(sampleRate * 1150 / 1000, Math.Max(tail, longestPause + sampleRate / 2));
+    }
+
     internal float[] TakeFloat32()
     {
-        if (captured.Count == 0) return [];
-        int count = captured.Count;
+        var result = Snapshot(captured.Count, trimDeadEnds: true);
+        Reset();
+        return result;
+    }
+
+    internal float[] Snapshot(int limit, bool trimDeadEnds = false)
+    {
+        int count = Math.Min(limit, captured.Count);
+        if (count <= 0) return [];
+        int start = captured.Count - count;
+        int end = captured.Count;
+        if (trimDeadEnds)
+        {
+            int firstActive = -1;
+            int lastActive = -1;
+            for (int i = start; i < end; i++)
+            {
+                if (!activeSampleMask[i]) continue;
+                if (firstActive < 0) firstActive = i;
+                lastActive = i;
+            }
+            if (firstActive >= 0 && lastActive >= firstActive)
+            {
+                // Preserve 240 ms lead (initial unvoiced stops/aspirates) and 220 ms tail; trim 600+ ms dead trailing silence
+                // that triggers Whisper hallucinations and wastes CPU on i3 laptops.
+                int lead = sampleRate * 240 / 1000;
+                int tail = sampleRate * 220 / 1000;
+                start = Math.Max(start, firstActive - lead);
+                end = Math.Min(end, lastActive + 1 + tail);
+                count = Math.Max(0, end - start);
+                if (count <= 0) return [];
+            }
+        }
         var floats = new float[count];
 
         double mean = 0;
-        for (int i = 0; i < count; i++) mean += captured[i];
+        for (int i = 0; i < count; i++) mean += captured[start + i];
         mean /= count;
 
         double activeSum = 0;
         int activeCount = 0;
         for (int i = 0; i < count; i++)
         {
-            float centered = (float)((captured[i] - mean) / 32768.0);
+            float centered = (float)((captured[start + i] - mean) / 32768.0);
             floats[i] = centered;
-            if (i < activeSampleMask.Count && activeSampleMask[i])
+            if (activeSampleMask[start + i])
             {
                 activeSum += centered * centered;
                 activeCount++;
@@ -212,7 +276,6 @@ internal sealed class VadSegmenter
                 floats[i] = SoftLimit(floats[i] * gain);
         }
 
-        Reset();
         return floats;
     }
 
@@ -232,14 +295,17 @@ internal sealed class VadSegmenter
 
     internal void Reset()
     {
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(captured).Clear();
         captured.Clear();
         activeSampleMask.Clear();
+        foreach (var frame in preRoll) Array.Clear(frame.Samples);
         preRoll.Clear();
         speaking = false;
         consecutiveSpeech = 0;
         activeVoiceFrames = 0;
         peakVoiceRms = 0;
         silenceSamples = 0;
+        longestPause = 0;
     }
 
     private void AppendFrame(short[] hpSamples, bool keepFullVolume, bool isSpeech)
@@ -263,7 +329,7 @@ internal sealed class VadSegmenter
     private void PushPreRoll(short[] hpSamples, bool active)
     {
         preRoll.Enqueue((hpSamples, active));
-        while (preRoll.Count > preRollLimit) preRoll.Dequeue();
+        while (preRoll.Count > preRollLimit) Array.Clear(preRoll.Dequeue().Samples);
     }
 
     private static float SoftLimit(float value)

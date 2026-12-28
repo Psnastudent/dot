@@ -24,12 +24,16 @@ public partial class PanelWindow
     {
         var content = new DockPanel();
         var glyph = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
-        content.Children.Add(new TextBlock { Text = icon, FontFamily = glyph, Foreground = Paint("Violet"),
-            FontSize = 17, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,11,0) });
-        var arrow = new TextBlock { Text = "\uE76C", FontFamily = glyph, Foreground = Paint("Secondary"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var symbol = new TextBlock { Text = icon, FontFamily = glyph, FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        symbol.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        var badge = new Border { Child = symbol, Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Margin = new Thickness(0,0,11,0) };
+        badge.SetResourceReference(Border.BackgroundProperty, "Wash");
+        content.Children.Add(badge);
+        var arrow = new TextBlock { Text = "\uE76C", FontFamily = glyph, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        arrow.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
         DockPanel.SetDock(arrow, Dock.Right);
         content.Children.Add(arrow);
-        content.Children.Add(new TextBlock { Text = title });
+        content.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
         var b = new Button { Content = content, Style = Theme("Prompt") };
         AutomationPropertiesName(b, title);
         b.Click += async (_, _) => { if (busy == null && listening == null) await SendRequest(prompt); };
@@ -230,16 +234,18 @@ public partial class PanelWindow
             IsReadOnly = true, IsReadOnlyCaretVisible = false, IsTabStop = false, Text = text,
             BorderThickness = new Thickness(0), Padding = new Thickness(0),
             Background = Brushes.Transparent, TextWrapping = TextWrapping.Wrap,
-            FontSize = 14.5, Foreground = mine ? Brushes.White : Paint("Ink")
+            FontSize = 14.5
         };
+        box.SetResourceReference(Control.ForegroundProperty, mine ? "OnPrimary" : "Ink");
+        if (mine) box.SetResourceReference(TextBox.SelectionBrushProperty, "OnPrimary");
         var frame = new Border
         {
             Child = box, CornerRadius = mine ? new CornerRadius(17,17,4,17) : new CornerRadius(5,17,17,17),
             Padding = new Thickness(11,10,11,11), Margin = new Thickness(mine ? 35 : 0,3,mine ? 3 : 10,8),
-            Background = mine ? Paint("Violet") : new SolidColorBrush(Color.FromRgb(244,244,250)),
             HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
             MaxWidth = Math.Max(160, Width - (mine ? 122 : 98))
         };
+        frame.SetResourceReference(Border.BackgroundProperty, mine ? "Primary" : "Card");
         Messages.Children.Add(frame);
         if (Messages.Children.Count > 80) Messages.Children.RemoveAt(0);
         Scroll.ScrollToEnd();

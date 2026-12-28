@@ -31,6 +31,8 @@ Dot opens cleanly from a floating desktop orb or `Ctrl + Shift + Space`, organiz
 
 ## Features
 
+Open **Settings → Appearance** to choose **Follow Windows** (default), **Light** or **Dark**. The same choice applies immediately to Chat, Skydive, Routines, Settings, the mini panel and Dot’s dialogs. Dot remembers it on this PC. Websites keep their own appearance.
+
 ### 1. Chat & Isolated Virtual Browser (`Chat`)
 Switch providers from the bottom composer selector without cross-leaking local drafts or files:
 - **Local (Ollama)**: Private on-device chat with conversation follow-ups, encrypted SQLite personal memory (`Remember that …`, `Show my memories`), smart routine creation, and **Share screen** region OCR/vision.
@@ -39,6 +41,10 @@ Switch providers from the bottom composer selector without cross-leaking local d
 - **Attach screenshot & Watch window**: Pick PNG/JPEG files with zoom preview before attaching, or verify Gmail identity for **Watch window** (`Approve & attach` per snapshot).
 
 ### 2. Skydive Hands-Free Voice Automation (`Skydive`)
+The local development build includes [Skydive workspaces and a hands-on test guide](docs/skydive-upgrade.md), [review findings](docs/skydive-validation.md) and [speech measurements on the i3](docs/skydive-speech-evidence.md). The linked release and walkthrough above predate this upgrade.
+
+**Start with Test voice.** Recognition of real Tamil and mixed speech was unreliable in the small replay set. Use typed input for important details. Skydive requires a button click to approve messages and close requests.
+
 Built for low-resource Windows PCs using local Whisper (`ggml-base.en-q5_1.bin` / multilingual Tamil+English `ggml-base-q5_1.bin` / high-accuracy `ggml-small.en-q5_1.bin`) and Windows Speech fallback:
 - **English, Tamil & Tanglish commands**: Understands everyday desktop commands (`Open Chrome`, `Open Santhosh profile`, `chrome open pannu`, `pattu podu`, `adutha pattu`, `niruthu`, `Vidya ku whatsapp anuppu ...`).
 - **Safe dry-run & human approval gates**: **Test voice** displays what Dot heard without running actions; WhatsApp, Gmail, Calendar writes, and AI browser sends pause at **Confirm before sending** (`Approve & Send` / `Cancel` in C#).
