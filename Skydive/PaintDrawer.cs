@@ -19,7 +19,7 @@ internal static class PaintDrawer
     private static readonly string[] KnownShapes =
     [
         "house", "star", "circle", "oval", "square", "rectangle", "triangle", "heart", "smiley", "tree", "sun",
-        "elephant", "flower", "car", "fish", "cat", "bird", "boat", "rocket", "mountain", "apple", "butterfly"
+        "elephant", "flower", "car", "fish", "cat", "bird", "boat", "rocket", "mountain", "apple", "butterfly", "scenery"
     ];
 
     private static readonly string[] KnownColors =
@@ -59,6 +59,11 @@ internal static class PaintDrawer
             "mountain" or "mountains" or "hill" or "hills" or "malai" or "மலை" => "mountain",
             "apple" or "fruit" => "apple",
             "butterfly" or "vannathupoochi" or "வண்ணத்துப்பூச்சி" => "butterfly",
+            "scenery" or "scenary" or "natural scenery" or "natural scenary" or "nature"
+                or "nature scene" or "natural scene" or "landscape" or "mountain scenery"
+                or "village scenery" or "iyarkai" or "இயற்கை" => "scenery",
+            _ when s.Contains("scener", StringComparison.Ordinal) || s.Contains("scenar", StringComparison.Ordinal)
+                   || s.Contains("landscape", StringComparison.Ordinal) => "scenery",
             _ => KnownShapes.FirstOrDefault(k => s.Contains(k, StringComparison.Ordinal))
         };
     }
@@ -287,8 +292,45 @@ internal static class PaintDrawer
                 Poly((0.48, 0.29), (0.40, 0.17)),
                 Poly((0.52, 0.29), (0.60, 0.17))
             ],
+            "scenery" => BuildScenery(Map, Arc),
             _ => [Poly((0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75), (0.25, 0.25))]
         };
+    }
+
+    private static Point[][] BuildScenery(
+        Func<double, double, Point> map,
+        Func<double, double, double, double, double, int, Point[]> arc)
+    {
+        return
+        [
+            // Layered horizon frame baseline
+            [map(0.06, 0.58), map(0.94, 0.58)],
+            // Rising sun nestled between the mountain peaks + 5 gentle rays
+            arc(0.50, 0.45, 0.09, Math.PI, 2.0 * Math.PI, 18),
+            [map(0.50, 0.33), map(0.50, 0.26)],
+            [map(0.41, 0.37), map(0.36, 0.32)],
+            [map(0.59, 0.37), map(0.64, 0.32)],
+            [map(0.38, 0.43), map(0.32, 0.41)],
+            [map(0.62, 0.43), map(0.68, 0.41)],
+            // Left and right mountain peaks + ridge
+            [map(0.06, 0.58), map(0.28, 0.24), map(0.50, 0.58)],
+            [map(0.38, 0.58), map(0.66, 0.20), map(0.94, 0.58)],
+            // Snow-cap zigzags
+            [map(0.22, 0.33), map(0.26, 0.36), map(0.30, 0.33), map(0.34, 0.36)],
+            [map(0.58, 0.31), map(0.63, 0.34), map(0.68, 0.30), map(0.73, 0.33)],
+            // Winding river from the valley toward foreground
+            [map(0.45, 0.58), map(0.36, 0.68), map(0.44, 0.78), map(0.30, 0.90)],
+            [map(0.53, 0.58), map(0.47, 0.69), map(0.58, 0.79), map(0.48, 0.90)],
+            // Foreground hill on the right
+            [map(0.60, 0.90), map(0.72, 0.76), map(0.86, 0.73), map(0.94, 0.77)],
+            // Tree on right bank (trunk + canopy)
+            [map(0.79, 0.75), map(0.79, 0.56)],
+            [map(0.82, 0.75), map(0.82, 0.56)],
+            arc(0.805, 0.50, 0.085, 0.0, 2.0 * Math.PI, 20),
+            // Two birds flying in sky
+            [map(0.14, 0.19), map(0.18, 0.16), map(0.21, 0.20), map(0.24, 0.16), map(0.28, 0.19)],
+            [map(0.33, 0.14), map(0.36, 0.12), map(0.38, 0.15), map(0.40, 0.12), map(0.43, 0.14)]
+        ];
     }
 
     private static Point[] BuildApple(Func<double, double, Point> map)
@@ -410,7 +452,8 @@ internal static class PaintDrawer
             }
         }, ct).ConfigureAwait(false);
 
-        return $"Drew a {subject} in Paint.";
+        string drawnLabel = subject == "scenery" ? "natural scenery" : $"a {subject}";
+        return $"Drew {drawnLabel} in Paint.";
     }
 
     internal static IReadOnlyList<Point[]>? ParseNormalizedStrokeJson(string rawJson, Rectangle safeCanvasBounds)

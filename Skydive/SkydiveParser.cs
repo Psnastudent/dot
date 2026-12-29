@@ -353,11 +353,20 @@ internal static class SkydiveParser
 
         if (clauses.Count < 2) return null;
         var steps = new List<SkydiveAction>(clauses.Count);
+        bool openedPaint = false;
         foreach (string clause in clauses)
         {
             var parsed = Parse(clause, false, false);
+            if ((parsed == null || parsed.Intent is SkydiveIntent.None or SkydiveIntent.ChatAnswer) && openedPaint &&
+                TryParsePaintDraw(clause, clause.ToLowerInvariant(), out var paintStep, allowCustomSubject: true))
+            {
+                parsed = paintStep;
+            }
             if (parsed == null || parsed.Intent is SkydiveIntent.None or SkydiveIntent.ChatAnswer)
                 return null;
+            if (parsed is { Intent: SkydiveIntent.OpenApp or SkydiveIntent.SwitchWindow, Target: var app } &&
+                app.Equals("Paint", StringComparison.OrdinalIgnoreCase))
+                openedPaint = true;
             steps.Add(parsed);
         }
         return steps;
@@ -903,7 +912,7 @@ internal static class SkydiveParser
         return false;
     }
 
-    private static bool TryParsePaintDraw(string clean, string lower, out SkydiveAction? action)
+    private static bool TryParsePaintDraw(string clean, string lower, out SkydiveAction? action, bool allowCustomSubject = false)
     {
         action = null;
         var m = Regex.Match(clean,
@@ -911,10 +920,12 @@ internal static class SkydiveParser
             Opt);
         if (!m.Success) return false;
         string item = Regex.Replace(m.Groups["item"].Value.Trim(), @"\s+(?:on\s+(?:the\s+)?canvas)$", "", Opt).Trim();
-        var (subject, color) = PaintDrawer.ParseSubjectAndColor(item);
-        if (subject.Length == 0 || (!PaintDrawer.IsKnownShape(subject) && !m.Groups["inpaint"].Success))
+        if (allowCustomSubject && Regex.IsMatch(item, @"\b(?:around|diagram|flowchart|flow\s+chart|mind\s*map)\b", Opt))
             return false;
-        string explicitApp = m.Groups["inpaint"].Success ? "Paint" : "";
+        var (subject, color) = PaintDrawer.ParseSubjectAndColor(item);
+        if (subject.Length == 0 || (!PaintDrawer.IsKnownShape(subject) && !m.Groups["inpaint"].Success && !allowCustomSubject))
+            return false;
+        string explicitApp = m.Groups["inpaint"].Success || allowCustomSubject ? "Paint" : "";
         action = new SkydiveAction(SkydiveIntent.PaintDraw, Target: subject, Text: color, Provider: explicitApp);
         return true;
     }

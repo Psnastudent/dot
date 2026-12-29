@@ -917,9 +917,21 @@ internal static class SkydiveChecks
             { Intent: SkydiveIntent.WhatsAppSend, Recipient: "vidhyaDharanesh", Body: "hi" },
             "WhatsApp send <msg> message to <recipient> parses cleanly");
         Check(PaintDrawer.IsKnownShape("elephant") &&
+              PaintDrawer.IsKnownShape("natural scenary") &&
+              PaintDrawer.BuildCanvasStrokes("natural scenary", new System.Drawing.Rectangle(0, 0, 800, 600)).Count >= 10 &&
               SkydiveParser.Parse("draw an elephant", false, false) is { Intent: SkydiveIntent.PaintDraw, Target: "elephant" } &&
-              SkydiveParser.Parse("draw a dinosaur in paint", false, false) is { Intent: SkydiveIntent.PaintDraw, Target: "dinosaur", Provider: "Paint" },
-            "Paint elephant built-in and custom Paint subject parse cleanly");
+              SkydiveParser.Parse("draw a dinosaur in paint", false, false) is { Intent: SkydiveIntent.PaintDraw, Target: "dinosaur", Provider: "Paint" } &&
+              SkydiveParser.TryParseMultiStep("open paint and draw natural scenary", false, false) is
+              [
+                  { Intent: SkydiveIntent.OpenApp, Target: "Paint" },
+                  { Intent: SkydiveIntent.PaintDraw, Target: "scenery" }
+              ] &&
+              SkydiveParser.TryParseMultiStep("open paint and draw a dinosaur", false, false) is
+              [
+                  { Intent: SkydiveIntent.OpenApp, Target: "Paint" },
+                  { Intent: SkydiveIntent.PaintDraw, Target: "dinosaur", Provider: "Paint" }
+              ],
+            "Paint elephant, natural scenary, and compound custom Paint draw subjects parse cleanly");
         var customCanvas = new System.Drawing.Rectangle(100, 100, 400, 300);
         var parsedStrokes = PaintDrawer.ParseNormalizedStrokeJson(
             "```json\n{\"strokes\":[[[0.2,0.2],[0.8,0.2],[0.8,0.8]]]}\n```", customCanvas);

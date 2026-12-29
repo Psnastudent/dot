@@ -2,6 +2,10 @@
 
 All notable releases of **Dot for Windows** are documented here.
 
+## v1.12.3 — Natural Scenery & Compound Paint Draw Fix
+- **Compound `open paint and draw <subject>` Parsing (`SkydiveParser`)**: Allowed `draw`/`sketch`/`paint` clauses that follow `open paint` or `switch to paint` in multi-step commands to accept custom subjects (e.g. `open paint and draw a dinosaur`, `open paint and draw natural scenary`) instead of falling back to `OpenApp("Paint and draw ...")`.
+- **Built-in Scenery Drawing (`PaintDrawer`)**: Added a built-in `scenery` vector recipe (sun with rays, layered mountains with snow caps, winding river, foreground hill, tree, and flying birds) matching `scenery`, `scenary`, `natural scenery`, `natural scenary`, `nature`, `landscape`, and Tamil `iyarkai`/`இயற்கை`.
+
 ## v1.12.2 — Notes Disambiguation, Compose & Type, Quick Math, Paint AI Fallback, WhatsApp Web UIA & Task Interruption
 - **Clean App Catalog & Explicit Disambiguation (`AppCatalog`)**: Filtered non-application documentation shortcuts (`.html`, `.htm`, `.txt`, Release Notes) out of app discovery so `open notes` no longer collides with documentation files, and updated ambiguity prompts to list matching candidate app names explicitly.
 - **Compose & Type + Instant Local Arithmetic/Time (`SkydiveAction`, `SkydiveParser`, `SkydiveOrchestrator`, `ActionPolicy`, `PlanInterruption`)**: Added explicit `ComposeAndType` intent so requests like `open notepad and type answer for human values` draft clean plain text locally via Ollama and insert it through `TextInputService` (while preserving exact verbatim `type <literal>` commands), plus 0 ms deterministic math (`what is 3+7`) and date/time answers without cold LLM startup delay.
