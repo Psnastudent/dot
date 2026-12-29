@@ -60,9 +60,6 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         IReadOnlyList<ScreenTarget>? ChromeTargets = null,
         IReadOnlyList<ChromeProfileInfo>? ChromeProfileDirs = null);
     private sealed record IndexedOption(int Index, string Name);
-    private string? pendingSteering;
-    private readonly object steeringGate = new();
-    private volatile bool isMultiStepRunning;
     private CancellationTokenSource? loopCts;
     private CancellationTokenSource? activeWorkCts;
     private CancellationTokenSource turnScopeCts = new();
@@ -120,6 +117,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
     internal Func<nint, string> DescribeDisplay = Dot.Capture.ScreenPicker.DescribeDisplay;
     internal Func<string, CancellationToken, Task<bool>>? ReviewSteps;
     internal Func<SkydiveAction, CancellationToken, Task<string>>? StepActionOverride;
+    internal Func<string, nint, CancellationToken, string>? TestTextInsertOverride;
     internal Func<ChromeProfileInfo, string>? LaunchChromeProfileOverride;
 
     internal SkydiveState State { get; private set; } = SkydiveState.Idle;
@@ -142,6 +140,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         try
         {
             if (IsBusy || AskWatchedWindow != null || PendingAction != null || dictationMode) return false;
+            ResetPlans();
             lock (conversationGate)
             {
                 if (!enabled && conversation.Chat != null) pausedChat = conversation.Chat;
@@ -155,6 +154,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
 
     internal void ResetConversation()
     {
+        ResetPlans();
         sessionContext.Clear();
         activeClarification = null;
         CancellationTokenSource? loop, work, scope;
@@ -263,6 +263,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             LogEntry?.Invoke("Skydive", "Finish or cancel the current command before testing your voice.");
             return;
         }
+        if (!testOnly && CanManagePlans && QueueInterruption(new(Listen: true))) return;
         if (!testOnly && (State == SkydiveState.Speaking || speaker.IsSpeaking))
         {
             speaker.Stop();
@@ -288,7 +289,6 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
     internal void StopAll()
     {
         Aborted?.Invoke();
-        ClearSteering();
         activeClarification = null;
         _ = overlay.Dispatcher.BeginInvoke(() => overlay.ClearHighlight());
         ResetConversation();
@@ -338,37 +338,19 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         }
     }
 
-    internal void SteerMidTask(string instruction)
-    {
-        if (disposed || string.IsNullOrWhiteSpace(instruction)) return;
-        lock (steeringGate) pendingSteering = instruction.Trim();
-        audit("Skydive mid-task steering queued");
-    }
-
-    private string? TakeSteering()
-    {
-        lock (steeringGate)
-        {
-            string? next = pendingSteering;
-            pendingSteering = null;
-            return next;
-        }
-    }
-
-    private void ClearSteering()
-    {
-        lock (steeringGate) pendingSteering = null;
-    }
-
     internal async Task RunTypedCommandAsync(string text, SkydiveAction? expectedChoice = null)
     {
         if (disposed || workspace != Workspace.Voice || string.IsNullOrWhiteSpace(text)) return;
         string clean = text.Trim();
-        if (isMultiStepRunning && expectedChoice == null && conversation.Chat == null && PendingAction == null &&
-            SkydiveParser.Parse(clean, false, false)?.Intent is not (SkydiveIntent.Stop or SkydiveIntent.Cancel))
+        if (PlanStatus.Running && expectedChoice == null && CanManagePlans)
         {
-            SteerMidTask(clean);
-            return;
+            var control = ParsePlanCommand(clean);
+            if (control == PlanCommand.Pause) { RequestPlanPause(); return; }
+            if (control != PlanCommand.None) return;
+            var intent = SkydiveParser.Parse(clean, false, false)?.Intent;
+            if (intent == SkydiveIntent.Stop) { StopAll(); return; }
+            if (intent == SkydiveIntent.Cancel) { CancelCurrentTurn("Cancelled."); return; }
+            if (QueueInterruption(new(clean))) return;
         }
         // Bind questions before dispatch. The handler checks its captured Watch
         // session, so a stopped session cannot send a queued question to the planner.
@@ -407,6 +389,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             if (!pinStatus && wasCurrent && ReferenceEquals(session, conversation) &&
                 Volatile.Read(ref pendingAction) == null && !dictationMode && State != SkydiveState.Idle)
                 SetState(SkydiveState.Idle, "Ready");
+            PlanChanged?.Invoke();
+            if (wasCurrent && !disposed && !IsActiveCts(loopCts)) refreshWakeWord();
         }
     }
 
@@ -586,6 +570,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 while (heard.Length > 0 && !ct.IsCancellationRequested && ReferenceEquals(input, conversation));
 
                 if (PendingAction is { Choices: null }) break;
+                if (PlanStatus.PausedCount > 0 && PendingAction == null && !dictationMode) break;
 
                 if (State == SkydiveState.Idle && !prefs.Skydive.ContinuousMode &&
                     Volatile.Read(ref pendingAction) == null && !dictationMode)
@@ -625,6 +610,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             PartialChanged?.Invoke("");
             Interlocked.CompareExchange(ref loopCts, null, session);
             session.Dispose();
+            PlanChanged?.Invoke();
             if (!pinStatus && ReferenceEquals(input, conversation) && !IsActiveCts(Volatile.Read(ref activeWorkCts)) &&
                 Volatile.Read(ref pendingAction) == null && !dictationMode && State != SkydiveState.Idle)
                 SetState(SkydiveState.Idle, "Ready");
@@ -850,6 +836,12 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             string utterance = (rawUtterance ?? "").Trim();
             if (utterance.Length == 0 || !ReferenceEquals(session, conversation) || workspace != Workspace.Voice) return;
             ct.ThrowIfCancellationRequested();
+            if (session.Chat == null && watchAtInput == null && expectedChoice == null && !dictationMode &&
+                PendingAction == null && ParsePlanCommand(utterance) is var command && command != PlanCommand.None)
+            {
+                await HandlePlanCommandAsync(command, session, speakReply, ct).ConfigureAwait(false);
+                return;
+            }
             if (WorkspaceRequested != null && watchAtInput == null && expectedChoice == null &&
                 PendingAction == null && !dictationMode && RouteWorkspace(utterance, session.Chat == null) is { } page &&
                 page != Workspace.Voice && !ShouldKeepDrawingInExternalPaint(utterance, session.Chat == null))
@@ -881,6 +873,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             audit("Skydive heard command");
             sessionContext.RecordCommandStart(utterance, "Processing");
 
+            if (CanManagePlans && PlanStatus.PausedCount > 0 && activeClarification == null)
+                utterance = NormalizeInterruption(utterance);
             string effectiveUtterance = !dictationMode
                 ? SkydiveContextCorrector.Correct(utterance, BuildLiveCorrectionVocabulary())
                 : utterance;
@@ -899,6 +893,11 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 var multiSteps = SkydiveParser.TryParseMultiStep(effectiveUtterance, false, false);
                 if (multiSteps != null)
                 {
+                    if (watchAtInput != null)
+                    {
+                        SetState(SkydiveState.Idle, "Stop Watch before running a multi-step plan.");
+                        return;
+                    }
                     multiSteps = multiSteps.Select(ApplySessionContext).ToArray();
                     await ExecuteStepsAsync(multiSteps, session, speakReply, ct).ConfigureAwait(false);
                     return;
@@ -1279,19 +1278,23 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             $"{summary}\n{targetDesc}\nAny unsaved work prompt stays in that app.");
     }
 
-    private Task<string> ExecuteActionAsync(SkydiveAction action, CancellationToken ct, ApprovalStamp? approvalStamp = null)
+    private Task<string> ExecuteActionAsync(SkydiveAction action, CancellationToken ct, ApprovalStamp? approvalStamp = null, Destination? resumed = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!LocalAccess && (ActionPolicy.UsesDesktopInput(action) || action.Intent is SkydiveIntent.ExplainScreen
                 or SkydiveIntent.SignInHelper or SkydiveIntent.ReadAiApp or SkydiveIntent.StartDictation))
             throw new InvalidOperationException("Return to local mode to use the screen or desktop controls.");
         nint safetyWindow = ActionPolicy.RequiresSafeForegroundWindow(action) ? InputDriver.ResolveTargetWindow() : 0;
+        if (resumed != null && UsesCurrentWindow(action) &&
+            (InputDriver.WatchWindow() != resumed.Window || safetyWindow != 0 && safetyWindow != resumed.Window))
+            throw new InvalidOperationException("The resumed window changed. No input sent.");
         ActionPolicy.ValidateExecution(action, prefs.Skydive, safetyWindow, approvalStamp);
-        return ExecuteValidatedActionAsync(action, ct, approvalStamp);
+        return ExecuteValidatedActionAsync(action, ct, approvalStamp, resumed);
     }
 
-    private async Task<string> ExecuteValidatedActionAsync(SkydiveAction action, CancellationToken ct, ApprovalStamp? approvalStamp = null)
+    private async Task<string> ExecuteValidatedActionAsync(SkydiveAction action, CancellationToken ct, ApprovalStamp? approvalStamp, Destination? resumed)
     {
+        nint resumedWindow = resumed?.Window ?? 0;
         void Recheck()
         {
             ct.ThrowIfCancellationRequested();
@@ -1324,11 +1327,51 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     audit("Skydive typed text");
                     return dictationMode ? "" : "Typed.";
                 }
-                var insertRes = TextInputService.InsertText(toType, ct: ct);
+                var insertRes = TextInputService.InsertText(toType, resumedWindow, ct, resumed?.Field);
                 if (!string.IsNullOrWhiteSpace(insertRes.AppName))
                     sessionContext.SetActiveApplication(insertRes.AppName);
                 audit($"Skydive typed text ({insertRes.Method}, verified={insertRes.Verified})");
                 return dictationMode ? "" : insertRes.Message;
+            }
+
+            case SkydiveIntent.ComposeAndType:
+            {
+                EnsureDesktopControl();
+                nint targetHwnd = resumedWindow != 0
+                    ? resumedWindow
+                    : (ReadForeground != null ? ReadForeground() : InputDriver.ResolveExternalTargetOrThrow());
+                if (ReadForeground == null)
+                    InputDriver.EnsureSafeTarget(targetHwnd);
+
+                string kind = string.IsNullOrWhiteSpace(action.Target) ? "answer" : action.Target;
+                SetState(SkydiveState.Thinking, $"Drafting {kind} locally…");
+                string composed = await ComposePlainTextAnswerAsync(kind, action.Text, ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+
+                if (TestTextInsertOverride != null)
+                {
+                    string testReply = TestTextInsertOverride(composed, targetHwnd, ct);
+                    audit("Skydive composed and typed text (test)");
+                    return testReply;
+                }
+
+                if (ReadForeground != null)
+                {
+                    InputDriver.TypeUnicode(composed.Replace("\r\n", " ").Replace('\n', ' '), ct: ct);
+                    audit("Skydive composed and typed text");
+                    return "Typed.";
+                }
+
+                nint activeExternal = InputDriver.ResolveTargetWindow();
+                if (activeExternal != 0 && !InputDriver.SameWindow(activeExternal, targetHwnd))
+                    throw new InvalidOperationException("Stopped because focus switched to another window while drafting.");
+
+                SetState(SkydiveState.Acting, "Typing drafted text…");
+                var insertRes = TextInputService.InsertText(composed, targetHwnd, ct, resumed?.Field);
+                if (!string.IsNullOrWhiteSpace(insertRes.AppName))
+                    sessionContext.SetActiveApplication(insertRes.AppName);
+                audit($"Skydive composed and typed text ({insertRes.Method}, verified={insertRes.Verified})");
+                return insertRes.Message;
             }
 
             case SkydiveIntent.KeyAction:
@@ -1362,7 +1405,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     audit("Skydive save shortcut approved");
                     return "Requested save. Check the document in its app.";
                 }
-                RunKeyAction(action.Target, ct);
+                RunKeyAction(action.Target, ct, resumedWindow);
                 audit("Skydive key · " + action.Target);
                 return action.Target.Replace('_', ' ') + ".";
 
@@ -1371,16 +1414,16 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 if (action.Target is "left" or "right")
                 {
                     int deltaX = action.Amount != 0 ? action.Amount : (action.Target == "left" ? -360 : 360);
-                    InputDriver.ScrollHorizontal(deltaX, ct);
+                    InputDriver.ScrollHorizontal(deltaX, ct, resumedWindow);
                     return deltaX < 0 ? "Scrolled left." : "Scrolled right.";
                 }
-                InputDriver.Scroll(action.Amount == 0 ? -360 : action.Amount, ct);
+                InputDriver.Scroll(action.Amount == 0 ? -360 : action.Amount, ct, resumedWindow);
                 return action.Amount > 0 ? "Scrolled up." : "Scrolled down.";
 
             case SkydiveIntent.ClickTarget:
             {
                 EnsureDesktopControl();
-                nint hwnd = InputDriver.ResolveExternalTargetOrThrow();
+                nint hwnd = resumedWindow != 0 ? resumedWindow : InputDriver.ResolveExternalTargetOrThrow();
                 var snap = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
                 if (snap.IsSensitive)
                     throw new InvalidOperationException("Screen privacy check blocked clicking this window.");
@@ -1577,6 +1620,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     : AppCatalog.FindMatchingWindows(action.Text).FirstOrDefault()?.Handle ?? 0;
                 if (winHwnd == 0)
                     throw new WindowNotFoundException(string.IsNullOrWhiteSpace(action.Text) ? "active" : action.Text);
+                if (resumedWindow != 0 && winHwnd != resumedWindow)
+                    throw new InvalidOperationException("The resumed window no longer matches.");
                 bool ok = InputDriver.ApplyWindowCommand(winHwnd, action.Target);
                 if (!ok) throw new InvalidOperationException($"Could not {action.Target.Replace('_', ' ')} that window.");
                 audit("Skydive window " + action.Target);
@@ -1588,6 +1633,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             {
                 EnsureDesktopControl();
                 nint browserHwnd = BrowserControlService.ResolveActiveBrowserWindow(sessionContext);
+                if (resumedWindow != 0 && browserHwnd != resumedWindow)
+                    throw new InvalidOperationException("The resumed browser window changed.");
                 if (browserHwnd == 0)
                     throw new WindowNotFoundException("browser");
                 if (ReadForeground == null) AppCatalog.FocusWindowHandle(browserHwnd);
@@ -1659,14 +1706,15 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             case SkydiveIntent.PaintDraw:
             {
                 EnsureDesktopControl();
-                if (ReadForeground == null && AppCatalog.FindMatchingWindows("Paint").Count == 0 &&
+                if (resumedWindow == 0 && ReadForeground == null && AppCatalog.FindMatchingWindows("Paint").Count == 0 &&
                     action.Provider.Equals("Paint", StringComparison.OrdinalIgnoreCase))
                 {
                     AppCatalog.Launch("Paint");
                     var appeared = await VisualSettler.WaitForWindowAsync("Paint", TimeSpan.FromMilliseconds(3500), ct).ConfigureAwait(false);
                     TryFocusLaunchedSafely("Paint", appeared);
                 }
-                string drawResult = await PaintDrawer.DrawInPaintAsync(action.Target, action.Text, stepAsidePanel, ct).ConfigureAwait(false);
+                string drawResult = await PaintDrawer.DrawInPaintAsync(
+                    action.Target, action.Text, stepAsidePanel, ct, resumedWindow, PlanPaintStrokesAsync).ConfigureAwait(false);
                 sessionContext.SetActiveApplication("Paint");
                 audit("Skydive drew in Paint");
                 return drawResult;
@@ -1941,6 +1989,93 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         }
     }
 
+    internal async Task<string> ComposePlainTextAnswerAsync(string kind, string topic, CancellationToken ct)
+    {
+        await EnsureLocalModelAsync(ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(prefs.Model))
+            throw new InvalidOperationException("Local AI model is not ready to compose text. Check Settings -> Local AI, or type exact words with 'type <exact text>'.");
+
+        string cleanKind = string.IsNullOrWhiteSpace(kind) ? "answer" : kind.Trim().ToLowerInvariant();
+        string cleanTopic = (topic ?? "").Trim();
+        string prompt = cleanKind switch
+        {
+            "answer" => $"Write a clear, concise answer (3 to 6 sentences or short points) for: {cleanTopic}",
+            "leave letter" or "resignation letter" or "cover letter" =>
+                cleanTopic.Equals(cleanKind, StringComparison.OrdinalIgnoreCase) || cleanTopic.Length == 0
+                    ? $"Write a polite, ready-to-use {cleanKind} with brief placeholders like [Date] and [Your Name]."
+                    : $"Write a polite, ready-to-use {cleanKind} regarding: {cleanTopic}",
+            _ => $"Write a clear, concise {cleanKind} on: {cleanTopic}"
+        };
+
+        const string system =
+            "Write ready-to-paste plain text for a desktop editor or document.\n" +
+            "Output ONLY the requested content itself.\n" +
+            "Do NOT include greetings, preambles such as 'Here is', markdown (#, **, ```), or follow-up questions.\n" +
+            "Keep the text concise, accurate, and easy to read.";
+
+        using var timedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timedCts.CancelAfter(TimeSpan.FromSeconds(45));
+        string raw = await ai.ChatAsync(prefs.Model, system, [("user", prompt)], timedCts.Token, maxReplyTokens: 220).ConfigureAwait(false);
+        string cleaned = CleanComposedPlainText(raw);
+        if (string.IsNullOrWhiteSpace(cleaned))
+            throw new InvalidOperationException("Local AI returned an empty draft. Please try again.");
+        return cleaned;
+    }
+
+    internal static string CleanComposedPlainText(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string text = raw.Replace("\r\n", "\n", StringComparison.Ordinal);
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"<think>[\s\S]*?(?:</think>|$)", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+        if (text.StartsWith("```", StringComparison.Ordinal))
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"^`{3}[a-z0-9_-]*\s*|\s*`{3}$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+
+        // Strip common single-line LLM lead-in preambles such as "Here is a short answer:"
+        text = System.Text.RegularExpressions.Regex.Replace(
+            text,
+            @"^(?:sure|certainly|here(?:'s| is)|below is)\b[^\n]{0,80}:\s*\n+",
+            "",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        // Strip markdown headings (#) and bold/inline-code wrappers so plain editors receive clean text.
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?m)^\s{0,3}#{1,6}\s+", "");
+        text = text.Replace("**", "", StringComparison.Ordinal).Replace("__", "", StringComparison.Ordinal);
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"\n{3,}", "\n\n").Trim();
+
+        if (text.Length > 2200)
+            text = text[..2200].TrimEnd();
+        return text;
+    }
+
+    private async Task<IReadOnlyList<System.Drawing.Point[]>?> PlanPaintStrokesAsync(
+        string subject,
+        System.Drawing.Rectangle canvasBounds,
+        CancellationToken ct)
+    {
+        await EnsureLocalModelAsync(ct).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(prefs.Model)) return null;
+
+        using var timedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timedCts.CancelAfter(TimeSpan.FromSeconds(18));
+        const string system =
+            "Generate a simple line drawing as normalized 2D strokes in [0.05, 0.95] coordinates (top-left 0,0 to bottom-right 1,1).\n" +
+            "Reply ONLY with valid JSON matching: {\"strokes\":[[[x,y],[x,y],...],[...]]}.\n" +
+            "Use 3 to 10 smooth polylines forming a recognizable silhouette of the subject. No prose or markdown.";
+        try
+        {
+            string raw = await ai.ChatAsync(prefs.Model, system, [("user", $"Draw: {subject}")], timedCts.Token, maxReplyTokens: 320).ConfigureAwait(false);
+            return PaintDrawer.ParseNormalizedStrokeJson(raw, canvasBounds);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or TimeoutException)
+        {
+            return null;
+        }
+    }
+
     private void VerifyContact(SkydiveAction action)
     {
         if (action.ContactLookup.Length == 0) return;
@@ -1968,10 +2103,9 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             throw new InvalidOperationException("Enable mouse, keyboard and typing control in Skydive first.");
     }
 
-    private async Task<bool> ReviewPlanAsync(IReadOnlyList<SkydiveAction> steps, CancellationToken ct)
+    private async Task<bool> ReviewPlanAsync(IReadOnlyList<SkydiveAction> steps, CancellationToken ct, bool resuming = false)
     {
-        bool currentWindow = steps[0].Intent is SkydiveIntent.TypeText or SkydiveIntent.ClickTarget or SkydiveIntent.Scroll ||
-            steps[0].Intent == SkydiveIntent.KeyAction && !InputDriver.IsGlobalMediaKey(steps[0].Target);
+        bool currentWindow = FirstWindowAction(steps) != null;
         nint ReadWindow() => ReadForeground?.Invoke() ?? InputDriver.ResolveExternalTargetOrThrow();
         nint original = currentWindow ? ReadWindow() : 0;
         string ReadTitle() => ReadForeground == null && currentWindow ? UiInspector.ReadWindowTitle(original) : "";
@@ -1980,13 +2114,19 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             $"{index + 1}. {DescribeStep(s)}" + (s.Intent == SkydiveIntent.TypeText ? "\n" + s.Text : "") +
             (ActionPolicy.RequiresConfirmation(s) ? "\nPause for review here." : "")));
         if (title.Length > 0) text = $"Starting window · {title}\n\n{text}";
+        if (resuming) text = "Resume unfinished steps only\n\n" + text;
         SetState(SkydiveState.Confirming, "Review the plan in Skydive.");
         var started = Stopwatch.GetTimestamp();
-        if (ReviewSteps == null || !LocalAccess || !await ReviewSteps(text, ct).ConfigureAwait(false) ||
-            !LocalAccess || Stopwatch.GetElapsedTime(started) >= ActionPolicy.ApprovalLifetime)
+        StepOnceRequested = false;
+        ReviewingStepCount = steps.Count;
+        ReviewingResume = resuming;
+        bool approved;
+        try { approved = ReviewSteps != null && LocalAccess && await ReviewSteps(text, ct).ConfigureAwait(false); }
+        finally { ReviewingStepCount = 0; ReviewingResume = false; }
+        if (!approved || !LocalAccess || Stopwatch.GetElapsedTime(started) >= ActionPolicy.ApprovalLifetime)
         {
             audit("Skydive plan cancelled");
-            SetState(SkydiveState.Idle, "Plan cancelled. No steps ran.");
+            SetState(SkydiveState.Idle, resuming ? "Resume cancelled. The plan is still paused." : "Plan cancelled. No steps ran.");
             return false;
         }
         ct.ThrowIfCancellationRequested();
@@ -2000,16 +2140,23 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         IReadOnlyList<SkydiveAction> rawSteps,
         ConversationSession session,
         bool speakReply,
-        CancellationToken ct)
+        CancellationToken ct,
+        PausedPlan? resume = null)
     {
         if (rawSteps.Count > SkydivePlanner.MaxSteps)
             throw new InvalidOperationException($"Stopped: that request needs {rawSteps.Count} steps (maximum is {SkydivePlanner.MaxSteps}).");
 
-        rawSteps = rawSteps.Select(step => step.Destination == null ? prefs.Skydive.CorrectAction(step) : step).ToArray();
-        if (rawSteps.Any(s => s.Intent != SkydiveIntent.ChatAnswer) &&
-            !await ReviewPlanAsync(rawSteps, ct).ConfigureAwait(false)) return;
+        if (resume == null)
+            rawSteps = rawSteps.Select(step => step.Destination == null ? prefs.Skydive.CorrectAction(step) : step).ToArray();
+        if (resume == null && PlanStatus.PausedCount >= MaxPausedPlans)
+            throw new InvalidOperationException("Four plans are paused. Resume or discard one before starting another plan.");
+        bool review = resume != null || rawSteps.Any(s => s.Intent != SkydiveIntent.ChatAnswer);
+        if (review && !await ReviewPlanAsync(rawSteps, ct, resume != null).ConfigureAwait(false)) return;
+        bool stepOnce = review && StepOnceRequested && rawSteps.Count > 1;
+        if (resume != null) VerifyPausedPlan(resume);
         var results = new List<string>(rawSteps.Count);
-        nint? anchoredWindow = null;
+        nint? anchoredWindow = resume?.Target?.Window;
+        var boundStep = resume?.Target == null ? null : FirstWindowAction(rawSteps);
         (int X, int Y)? lastPointer = null;
 
         (int X, int Y)? CurrentPointer()
@@ -2019,15 +2166,29 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         }
         nint CurrentForeground() => ReadForeground != null ? ReadForeground() : InputDriver.ResolveTargetWindow();
 
-        isMultiStepRunning = true;
+        var run = new PlanRun();
+        lock (planGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!LocalAccess || !ReferenceEquals(session, conversation) || disposed) return;
+            if (resume != null)
+            {
+                if (!pausedPlans.TryPeek(out var top) || !ReferenceEquals(top, resume)) return;
+                pausedPlans.Pop();
+            }
+            activePlan = run;
+        }
         try
         {
+        if (resume != null) audit("Skydive resumed reviewed steps");
+        PlanChanged?.Invoke();
         for (int i = 0; i < rawSteps.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
             if (!ReferenceEquals(session, conversation)) return;
 
             var step = rawSteps[i];
+            if (await InterruptAtBoundaryAsync(run, rawSteps, i, anchoredWindow, session, speakReply, ct).ConfigureAwait(false)) return;
             if (step.Intent == SkydiveIntent.Stop)
             {
                 StopAll();
@@ -2049,12 +2210,13 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 return;
             }
 
-            bool usesDesktop = step.Intent is SkydiveIntent.TypeText or SkydiveIntent.ClickTarget or SkydiveIntent.Scroll or SkydiveIntent.PaintDraw
+            bool usesDesktop = step.Intent is SkydiveIntent.TypeText or SkydiveIntent.ComposeAndType or SkydiveIntent.ClickTarget or SkydiveIntent.Scroll or SkydiveIntent.PaintDraw
                 || (step.Intent == SkydiveIntent.KeyAction && !InputDriver.IsGlobalMediaKey(step.Target));
             if (i > 0 && usesDesktop)
             {
                 await Task.Delay(180, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
+                if (await InterruptAtBoundaryAsync(run, rawSteps, i, anchoredWindow, session, speakReply, ct).ConfigureAwait(false)) return;
                 if (lastPointer is { } prevPt && CurrentPointer() is { } curPt &&
                     (Math.Abs(curPt.X - prevPt.X) > 64 || Math.Abs(curPt.Y - prevPt.Y) > 64))
                 {
@@ -2072,7 +2234,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             }
             else if (usesDesktop)
             {
-                anchoredWindow = CurrentForeground();
+                anchoredWindow ??= CurrentForeground();
                 if (ReadForeground == null && anchoredWindow is { } hw && hw != 0) InputDriver.EnsureSafeTarget(hw);
                 lastPointer = CurrentPointer();
             }
@@ -2112,16 +2274,26 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 {
                     preSnap = await UiInspector.CaptureAsync(observeHwnd, ct).ConfigureAwait(false);
                     if (!preSnap.IsSensitive)
+                    {
                         lastSafeUiLabels = preSnap.Controls.Where(c => !c.UnsafeMetadata).Select(c => c.Label).Distinct().Take(12).ToArray();
-                    preVisual = VisualSettler.CaptureVisualSample(preSnap.WindowBounds);
+                        preVisual = VisualSettler.CaptureVisualSample(preSnap.WindowBounds);
+                    }
                 }
                 catch { /* proceed safely; post-observation checks still run */ }
             }
 
+            ct.ThrowIfCancellationRequested();
+            if (await InterruptAtBoundaryAsync(run, rawSteps, i, anchoredWindow, session, speakReply, ct).ConfigureAwait(false)) return;
+            bool bound = ReferenceEquals(step, boundStep);
+            if (resume != null && (i == 0 || bound)) VerifyPausedPlan(resume);
+            if (!LocalAccess || !ReferenceEquals(session, conversation)) return;
+            if (usesDesktop && anchoredWindow is { } pinned && pinned != 0 && pinned != CurrentForeground())
+                throw new InvalidOperationException("Stopped because focus switched before the next step.");
+            ct.ThrowIfCancellationRequested();
             var stepSw = Stopwatch.StartNew();
             string reply = StepActionOverride != null
                 ? await StepActionOverride(step, ct).ConfigureAwait(false)
-                : await ExecuteActionAsync(step, ct).ConfigureAwait(false);
+                : await ExecuteActionAsync(step, ct, resumed: bound ? resume?.Target : null).ConfigureAwait(false);
             stepSw.Stop();
             ct.ThrowIfCancellationRequested();
             if (!string.IsNullOrWhiteSpace(reply)) results.Add(reply);
@@ -2131,20 +2303,13 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             if (step.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.PlaySpotify)
                 lastPointer = CurrentPointer();
 
-            if (TakeSteering() is { } steered)
-            {
-                audit("Skydive steered mid-task");
-                LogEntry?.Invoke("Skydive", $"Redirected by your voice: {steered}");
-                Trace.Record("steer mid-task", stepSw.ElapsedMilliseconds, steered);
-                isMultiStepRunning = false;
-                await ProcessUtteranceCoreAsync(steered, speakReply, ct, session, null, fromVoice: true).ConfigureAwait(false);
-                return;
-            }
+            if (i == 0 && stepOnce && !PlanStatus.PauseRequested) RequestPlanPause();
+            if (await InterruptAtBoundaryAsync(run, rawSteps, i + 1, anchoredWindow, session, speakReply, ct).ConfigureAwait(false)) return;
         }
         }
         finally
         {
-            isMultiStepRunning = false;
+            FinishPlan(run);
         }
 
         string summary = results.Count > 0 ? string.Join(" ", results) : "Done.";
@@ -2216,7 +2381,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             Trace.Record(DescribeStep(step), actionMs, actionReply, fg != 0 ? Dot.Capture.ScreenPicker.DescribeDisplay(fg) : "");
             return fg;
         }
-        bool verifyDesktop = step.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.TypeText or SkydiveIntent.Scroll or SkydiveIntent.PaintDraw
+        bool verifyDesktop = step.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.TypeText or SkydiveIntent.ComposeAndType or SkydiveIntent.Scroll or SkydiveIntent.PaintDraw
             || (step.Intent == SkydiveIntent.KeyAction && !InputDriver.IsGlobalMediaKey(step.Target));
         if (verifyDesktop)
         {
@@ -2424,6 +2589,9 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         SkydiveIntent.CloseApp => $"close {step.Target}",
         SkydiveIntent.ClickTarget => $"click {step.Target}",
         SkydiveIntent.TypeText => "type text",
+        SkydiveIntent.ComposeAndType => step.Text.Equals(step.Target, StringComparison.OrdinalIgnoreCase)
+            ? $"write {step.Target}"
+            : $"write {step.Target} on {step.Text}",
         SkydiveIntent.Scroll => step.Amount > 0 ? "scroll up" : "scroll down",
         SkydiveIntent.ChatAnswer => "display a local answer",
         SkydiveIntent.WhatsAppOpen => $"open WhatsApp · {step.Recipient}",
@@ -2481,9 +2649,9 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         InputDriver.ClickAt(x, y, hwnd, dbl, right, target, ct);
     }
 
-    private void RunKeyAction(string target, CancellationToken ct)
+    private void RunKeyAction(string target, CancellationToken ct, nint resumedWindow)
     {
-        var hwnd = InputDriver.ResolveExternalTargetOrThrow();
+        var hwnd = resumedWindow != 0 ? resumedWindow : InputDriver.ResolveExternalTargetOrThrow();
         void Press(params ushort[] keys) => InputDriver.PressVerifiedCombo(hwnd, () =>
         {
             ct.ThrowIfCancellationRequested();

@@ -145,6 +145,17 @@ internal static class ControlBoundaryChecks
             Console.WriteLine(anotherDisplay
                 ? $"Fixture relocated across monitors ({initialDpi} to {GetDpiForWindow(hwnd)} DPI)"
                 : $"Single display ({initialDpi} DPI). Exercised relocation and resize only.");
+            Command("fieldOne");
+            var firstField = TextInputService.ReadFieldIdentity(hwnd);
+            Command("fieldTwo");
+            Check(firstField != TextInputService.ReadFieldIdentity(hwnd), "two edits inside one window have distinct identities");
+            bool rejected = false;
+            try { TextInputService.VerifyFieldIdentity(hwnd, firstField); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "a different field blocks resumed typing");
+            Command("fieldOne");
+            TextInputService.VerifyFieldIdentity(hwnd, firstField);
+            Console.WriteLine("PASS Windows resumed typing identity check rejects the other field in the same window");
             nint other = nint.Parse(Command("blur"));
             Check(SpinWait.SpinUntil(() => GetForegroundWindow() == other, 1500) &&
                 !UiInspector.TryInvokeControl(hwnd, after), "focus transferred to second fixture window");
@@ -192,6 +203,10 @@ internal static class ControlBoundaryChecks
         Add(4, "Mystery");
         Add(5, "Help", "btnSend");
         Add(6, "");
+        using var one = new TextBox { Bounds = new Rectangle(8, 276, 120, 26) };
+        using var two = new TextBox { Bounds = new Rectangle(142, 276, 120, 26) };
+        form.ClientSize = new Size(300, 314);
+        form.Controls.AddRange([one, two]);
         form.Shown += async (_, _) =>
         {
             form.Activate();
@@ -200,6 +215,8 @@ internal static class ControlBoundaryChecks
             {
                 switch (command)
                 {
+                    case "fieldOne": one.Focus(); break;
+                    case "fieldTwo": two.Focus(); break;
                     case "rename": main.Text = main.AccessibleName = Send; break;
                     case "replace":
                         main.Dispose();

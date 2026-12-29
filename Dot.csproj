@@ -9,7 +9,7 @@
     <ApplicationIcon>Dot.ico</ApplicationIcon>
     <AssemblyName>Dot</AssemblyName>
     <RootNamespace>Dot</RootNamespace>
-    <Version>1.12.1</Version>
+    <Version>1.12.2</Version>
     <DefaultItemExcludes>$(DefaultItemExcludes);.build/**;out/**;data/**;models/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

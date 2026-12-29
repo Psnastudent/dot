@@ -145,6 +145,19 @@ Skydive defaults to the fast `ggml-base.en-q5_1.bin` Whisper model (`59 MB`) in 
 
 Skydive also tracks session context within your active turn session: choosing a Chrome profile (including numbered disambiguation when multiple profiles share a display name) binds subsequent web searches and URL opens to that Chrome profile, while browser navigation (`go back`, `refresh page`, `switch to <name> tab`, `find <text> on page`, `open the first result`), screen numbering/annotations (`show numbers`, `draw arrow to <label>`, `circle <label>`), window controls (`minimize`, `maximize`, `snap left`), and verified text insertion (`TextInputService`) preserve literal payloads and report honest verification status.
 
+In `v1.12.2`, Skydive also evaluates quick arithmetic and time queries (`what is 3+7`, `what time is it`) deterministically without cold LLM startup delay, supports `ComposeAndType` (`open notepad and type answer for human values`) to draft plain text locally with Ollama while keeping `type <literal>` verbatim, lists candidate names when app queries are ambiguous (`open notes` excludes Release Notes docs), adds 11 more Paint drawing shapes (`elephant`, `flower`, `car`, `fish`, `cat`, `bird`, `boat`, `rocket`, `mountain`, `apple`, `butterfly`) plus a bounded local AI stroke fallback (`draw a dinosaur in paint`), and adds Chrome WhatsApp Web tab focus and UIA recipient verification while retaining exact chat and draft confirmation checks.
+
+### Interrupt and resume a plan
+
+1. In **Skydive → Commands**, use local mode with Watch off and desktop control enabled. Use a blank test document for this example.
+2. Type `open Notepad then type Hello`. Check the preview and choose **Step once**. Notepad should open with the typing step still paused.
+3. Run `open Calculator`. Return to the same Notepad window and editor. In Dot, select **Review & resume**. Check the window title and the remaining text before choosing **Resume plan**. Only `Hello` should be entered. Cancel keeps the plan paused.
+4. Try a second plan and press **Stop** while paused. The resume card should disappear. Completed steps remain in place.
+
+For longer plans, choose **Pause plan** in the main panel or Mini, or type a different instruction and press **Interrupt**. For voice, press **Ctrl + Alt + V** while a plan runs. Wait for **Listening** before speaking. Dot finishes and checks the current step before listening for one instruction. You can also say `pause plan` or `resume plan`. A transcript cannot approve a review.
+
+Up to four plans can wait in memory. Resume or **Discard** the most recently paused plan first. Switching command sessions, **Stop** and exiting Dot clear paused work. A changed app, browser profile, title, display or text field can prevent resuming. Return to the original destination and review again. If Dot cannot verify the target, check what has already happened before starting a new command. Sending and closing still require their own approval.
+
 ### Test each feature
 
 1. To **teach a name**, enter only the misheard name, such as “A Lease”, and the correct spelling, “Alice”. Click **Save name**. Restart Dot and use **Test voice** with “Message A Lease saying hello.” Check the contact shown. Each spelling applies to a whole WhatsApp recipient or Chrome profile. It leaves the message body and dictation alone. You can remove a spelling after confirming the change.

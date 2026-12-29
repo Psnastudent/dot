@@ -268,7 +268,8 @@ public partial class PanelWindow : Window, IDisposable
                 e.Handled = true;
                 return;
             }
-            if (SkydiveView.IsScreenWatching || SkydiveView.Orchestrator.IsBusy || SkydiveView.Orchestrator.PendingAction != null)
+            if (SkydiveView.IsScreenWatching || SkydiveView.Orchestrator.IsBusy || SkydiveView.Orchestrator.PendingAction != null ||
+                SkydiveView.Orchestrator.PlanStatus.PausedCount > 0)
             {
                 SkydiveView.Orchestrator.StopAll();
                 e.Handled = true;

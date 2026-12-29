@@ -53,6 +53,12 @@ internal static class InputDriver
 
     private static nint lastExternalWindow;
 
+    internal static uint WindowProcessId(nint hwnd)
+    {
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        return pid;
+    }
+
     internal static void CaptureForegroundIfExternal()
     {
         nint fg = GetForegroundWindow();
@@ -206,6 +212,7 @@ internal static class InputDriver
     }
 
     internal static bool SameWindow(nint expected, nint actual) => expected != 0 && expected == actual;
+    internal static bool IsForeground(nint hwnd) => SameWindow(hwnd, GetForegroundWindow());
 
     internal static void FocusAndVerifyExternalWindow(nint hwnd)
     {
@@ -281,7 +288,8 @@ internal static class InputDriver
         }
     };
 
-    internal static void TypeUnicode(string text, nint targetWindow = 0, CancellationToken ct = default)
+    internal static void TypeUnicode(string text, nint targetWindow = 0, CancellationToken ct = default,
+        Action? checkField = null)
     {
         if (string.IsNullOrEmpty(text)) return;
         ct.ThrowIfCancellationRequested();
@@ -299,6 +307,7 @@ internal static class InputDriver
         {
             var stroke = batches[i];
             ct.ThrowIfCancellationRequested();
+            checkField?.Invoke();
             if (!SameWindow(target, GetForegroundWindow()) ||
                 SendInput((uint)stroke.Length, stroke, Marshal.SizeOf<InputPacket>()) != stroke.Length)
                 throw new InvalidOperationException("Typing stopped. Check the focused window and the text entered so far.");
@@ -598,19 +607,19 @@ internal static class InputDriver
             SetCursorPos(x, y);
     }
 
-    internal static void Scroll(int wheelDelta, CancellationToken ct = default)
+    internal static void Scroll(int wheelDelta, CancellationToken ct = default, nint expectedWindow = 0)
     {
-        ScrollAxis(MouseEventFWheel, wheelDelta, ct);
+        ScrollAxis(MouseEventFWheel, wheelDelta, ct, expectedWindow);
     }
 
-    internal static void ScrollHorizontal(int wheelDelta, CancellationToken ct = default)
+    internal static void ScrollHorizontal(int wheelDelta, CancellationToken ct = default, nint expectedWindow = 0)
     {
-        ScrollAxis(MouseEventFHWheel, wheelDelta, ct);
+        ScrollAxis(MouseEventFHWheel, wheelDelta, ct, expectedWindow);
     }
 
-    private static void ScrollAxis(uint mouseFlag, int wheelDelta, CancellationToken ct)
+    private static void ScrollAxis(uint mouseFlag, int wheelDelta, CancellationToken ct, nint expectedWindow)
     {
-        nint target = ResolveExternalTargetOrThrow();
+        nint target = expectedWindow != 0 ? expectedWindow : ResolveExternalTargetOrThrow();
         FocusAndVerifyExternalWindow(target);
 
         var packet = new[]

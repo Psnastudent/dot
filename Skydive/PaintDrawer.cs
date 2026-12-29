@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,7 +18,8 @@ internal static class PaintDrawer
 {
     private static readonly string[] KnownShapes =
     [
-        "house", "star", "circle", "oval", "square", "rectangle", "triangle", "heart", "smiley", "tree", "sun"
+        "house", "star", "circle", "oval", "square", "rectangle", "triangle", "heart", "smiley", "tree", "sun",
+        "elephant", "flower", "car", "fish", "cat", "bird", "boat", "rocket", "mountain", "apple", "butterfly"
     ];
 
     private static readonly string[] KnownColors =
@@ -46,6 +48,17 @@ internal static class PaintDrawer
             "smiley" or "smile" or "happy face" or "face" or "emoji" => "smiley",
             "tree" or "maram" or "மரம்" => "tree",
             "sun" or "suriyan" or "சூரியன்" => "sun",
+            "elephant" or "yannai" or "yanai" or "யானை" => "elephant",
+            "flower" or "rose" or "lotus" or "poo" or "பூ" => "flower",
+            "car" or "bus" or "truck" or "vehicle" => "car",
+            "fish" or "meen" or "மீன்" => "fish",
+            "cat" or "kitty" or "poonai" or "பூனை" => "cat",
+            "bird" or "paravai" or "பறவை" => "bird",
+            "boat" or "ship" or "padagu" or "படகு" => "boat",
+            "rocket" or "spaceship" => "rocket",
+            "mountain" or "mountains" or "hill" or "hills" or "malai" or "மலை" => "mountain",
+            "apple" or "fruit" => "apple",
+            "butterfly" or "vannathupoochi" or "வண்ணத்துப்பூச்சி" => "butterfly",
             _ => KnownShapes.FirstOrDefault(k => s.Contains(k, StringComparison.Ordinal))
         };
     }
@@ -94,6 +107,17 @@ internal static class PaintDrawer
             return pts;
         }
 
+        Point[] Ellipse(double cx, double cy, double rx, double ry, int segments = 32)
+        {
+            var pts = new Point[segments + 1];
+            for (int i = 0; i <= segments; i++)
+            {
+                double a = (2.0 * Math.PI * i) / segments;
+                pts[i] = Map(cx + rx * Math.Cos(a), cy + ry * Math.Sin(a));
+            }
+            return pts;
+        }
+
         Point[] Arc(double cx, double cy, double r, double startRad, double endRad, int segments = 16)
         {
             var pts = new Point[segments + 1];
@@ -136,6 +160,10 @@ internal static class PaintDrawer
             [
                 Circle(0.5, 0.5, 0.34)
             ],
+            "oval" =>
+            [
+                Ellipse(0.5, 0.5, 0.38, 0.24)
+            ],
             "square" =>
             [
                 Poly((0.22, 0.22), (0.78, 0.22), (0.78, 0.78), (0.22, 0.78), (0.22, 0.22))
@@ -167,8 +195,130 @@ internal static class PaintDrawer
                 Circle(0.64, 0.45, 0.14, 20)
             ],
             "sun" => BuildSun(Map, Circle),
+            "elephant" =>
+            [
+                Ellipse(0.46, 0.52, 0.26, 0.18, 28),
+                Circle(0.71, 0.43, 0.115, 22),
+                Ellipse(0.64, 0.44, 0.075, 0.105, 18),
+                Poly((0.81, 0.44), (0.88, 0.54), (0.89, 0.68), (0.84, 0.74), (0.79, 0.71), (0.82, 0.64), (0.80, 0.53)),
+                Poly((0.77, 0.52), (0.86, 0.54), (0.89, 0.50)),
+                Poly((0.26, 0.63), (0.26, 0.86), (0.33, 0.86), (0.33, 0.67)),
+                Poly((0.37, 0.66), (0.37, 0.86), (0.44, 0.86), (0.44, 0.68)),
+                Poly((0.52, 0.67), (0.52, 0.86), (0.59, 0.86), (0.59, 0.65)),
+                Poly((0.63, 0.63), (0.63, 0.86), (0.70, 0.86), (0.70, 0.55)),
+                Poly((0.20, 0.49), (0.14, 0.63), (0.12, 0.68)),
+                Circle(0.75, 0.39, 0.018, 10)
+            ],
+            "flower" => BuildFlower(Map, Circle),
+            "car" =>
+            [
+                Poly((0.14, 0.66), (0.14, 0.50), (0.30, 0.48), (0.39, 0.31), (0.66, 0.31), (0.76, 0.48), (0.88, 0.51), (0.88, 0.66), (0.14, 0.66)),
+                Poly((0.33, 0.47), (0.41, 0.35), (0.64, 0.35), (0.72, 0.47), (0.33, 0.47)),
+                Poly((0.52, 0.35), (0.52, 0.47)),
+                Circle(0.31, 0.69, 0.08, 20),
+                Circle(0.71, 0.69, 0.08, 20)
+            ],
+            "fish" =>
+            [
+                Ellipse(0.46, 0.50, 0.25, 0.14, 28),
+                Poly((0.69, 0.50), (0.86, 0.35), (0.86, 0.65), (0.69, 0.50)),
+                Poly((0.40, 0.37), (0.48, 0.26), (0.55, 0.37)),
+                Circle(0.28, 0.47, 0.025, 12),
+                Arc(0.26, 0.52, 0.06, 0.1 * Math.PI, 0.7 * Math.PI, 10)
+            ],
+            "cat" =>
+            [
+                Circle(0.50, 0.36, 0.14, 24),
+                Poly((0.38, 0.27), (0.37, 0.14), (0.46, 0.23)),
+                Poly((0.62, 0.27), (0.63, 0.14), (0.54, 0.23)),
+                Ellipse(0.50, 0.65, 0.16, 0.19, 24),
+                Poly((0.65, 0.74), (0.79, 0.66), (0.83, 0.50), (0.79, 0.42)),
+                Circle(0.45, 0.34, 0.02, 10),
+                Circle(0.55, 0.34, 0.02, 10),
+                Poly((0.48, 0.39), (0.52, 0.39), (0.50, 0.42), (0.48, 0.39))
+            ],
+            "bird" =>
+            [
+                Ellipse(0.47, 0.56, 0.20, 0.13, 24),
+                Circle(0.66, 0.41, 0.09, 20),
+                Poly((0.75, 0.40), (0.84, 0.43), (0.75, 0.45)),
+                Poly((0.28, 0.55), (0.14, 0.46), (0.18, 0.60), (0.28, 0.55)),
+                Arc(0.48, 0.50, 0.14, 0.9 * Math.PI, 1.9 * Math.PI, 14),
+                Poly((0.45, 0.69), (0.45, 0.84)),
+                Poly((0.53, 0.69), (0.53, 0.84)),
+                Circle(0.68, 0.39, 0.018, 8)
+            ],
+            "boat" =>
+            [
+                Poly((0.18, 0.60), (0.82, 0.60), (0.71, 0.78), (0.29, 0.78), (0.18, 0.60)),
+                Poly((0.50, 0.60), (0.50, 0.20)),
+                Poly((0.50, 0.22), (0.75, 0.54), (0.50, 0.54)),
+                Poly((0.50, 0.28), (0.31, 0.54), (0.50, 0.54)),
+                Poly((0.12, 0.82), (0.30, 0.79), (0.50, 0.83), (0.70, 0.79), (0.88, 0.82))
+            ],
+            "rocket" =>
+            [
+                Poly((0.50, 0.12), (0.61, 0.32), (0.61, 0.70), (0.39, 0.70), (0.39, 0.32), (0.50, 0.12)),
+                Poly((0.39, 0.58), (0.26, 0.76), (0.39, 0.70)),
+                Poly((0.61, 0.58), (0.74, 0.76), (0.61, 0.70)),
+                Circle(0.50, 0.42, 0.06, 16),
+                Poly((0.43, 0.70), (0.50, 0.88), (0.57, 0.70))
+            ],
+            "mountain" =>
+            [
+                Poly((0.12, 0.82), (0.38, 0.28), (0.64, 0.82), (0.12, 0.82)),
+                Poly((0.46, 0.82), (0.68, 0.38), (0.88, 0.82), (0.46, 0.82)),
+                Poly((0.31, 0.42), (0.38, 0.46), (0.45, 0.42)),
+                Circle(0.80, 0.22, 0.08, 18)
+            ],
+            "apple" =>
+            [
+                BuildApple(Map),
+                Poly((0.50, 0.28), (0.52, 0.16)),
+                Ellipse(0.59, 0.20, 0.07, 0.035, 14)
+            ],
+            "butterfly" =>
+            [
+                Ellipse(0.50, 0.52, 0.04, 0.24, 18),
+                Ellipse(0.32, 0.40, 0.16, 0.13, 20),
+                Ellipse(0.68, 0.40, 0.16, 0.13, 20),
+                Ellipse(0.35, 0.62, 0.13, 0.11, 18),
+                Ellipse(0.65, 0.62, 0.13, 0.11, 18),
+                Poly((0.48, 0.29), (0.40, 0.17)),
+                Poly((0.52, 0.29), (0.60, 0.17))
+            ],
             _ => [Poly((0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75), (0.25, 0.25))]
         };
+    }
+
+    private static Point[] BuildApple(Func<double, double, Point> map)
+    {
+        const int n = 36;
+        var pts = new Point[n + 1];
+        for (int i = 0; i <= n; i++)
+        {
+            double a = 2.0 * Math.PI * i / n;
+            double r = 0.24 + 0.05 * Math.Cos(2 * a) + 0.04 * Math.Sin(a);
+            pts[i] = map(0.5 + r * Math.Cos(a), 0.55 + r * Math.Sin(a));
+        }
+        return pts;
+    }
+
+    private static Point[][] BuildFlower(Func<double, double, Point> map, Func<double, double, double, int, Point[]> circle)
+    {
+        var list = new List<Point[]>(9)
+        {
+            new[] { map(0.50, 0.48), map(0.50, 0.88) },
+            new[] { map(0.50, 0.72), map(0.36, 0.64), map(0.46, 0.67) },
+            new[] { map(0.50, 0.75), map(0.64, 0.67), map(0.54, 0.70) },
+            circle(0.50, 0.36, 0.07, 18)
+        };
+        for (int i = 0; i < 6; i++)
+        {
+            double a = i * Math.PI / 3.0;
+            list.Add(circle(0.50 + 0.13 * Math.Cos(a), 0.36 + 0.13 * Math.Sin(a), 0.07, 16));
+        }
+        return [.. list];
     }
 
     private static Point[] BuildStar(Func<double, double, Point> map)
@@ -211,15 +361,22 @@ internal static class PaintDrawer
         return [.. list];
     }
 
-    internal static async Task<string> DrawInPaintAsync(string rawSubject, string requestedColor, Action? stepAsidePanel, CancellationToken ct)
+    internal static async Task<string> DrawInPaintAsync(
+        string rawSubject,
+        string requestedColor,
+        Action? stepAsidePanel,
+        CancellationToken ct,
+        nint resumedWindow = 0,
+        Func<string, Rectangle, CancellationToken, Task<IReadOnlyList<Point[]>?>>? customStrokePlanner = null)
     {
         ct.ThrowIfCancellationRequested();
         var (subject, inlineColor) = ParseSubjectAndColor(rawSubject);
         string color = !string.IsNullOrWhiteSpace(requestedColor) ? requestedColor : inlineColor;
-        if (!IsKnownShape(subject))
-            throw new InvalidOperationException("Paint is open. Try 'draw a house', 'draw a star', 'draw a circle', 'draw a triangle', 'draw a tree', 'draw a heart', or 'draw a smiley'.");
+        bool known = IsKnownShape(subject);
+        if (!known && (customStrokePlanner == null || string.IsNullOrWhiteSpace(subject)))
+            throw new InvalidOperationException("Paint is open. Try 'draw a house', 'draw an elephant', 'draw a star', 'draw a circle', 'draw a car', or 'draw a flower'.");
 
-        nint hwnd = AppCatalog.FindMatchingWindows("Paint").FirstOrDefault()?.Handle ?? 0;
+        nint hwnd = AppCatalog.FindMatchingWindows("Paint").FirstOrDefault(w => resumedWindow == 0 || w.Handle == resumedWindow)?.Handle ?? 0;
         if (hwnd == 0)
             throw new WindowNotFoundException("Paint");
 
@@ -232,13 +389,18 @@ internal static class PaintDrawer
         if (canvasBounds.Width < 120 || canvasBounds.Height < 100)
             throw new InvalidOperationException("Paint opened, but I couldn't locate the drawing canvas area.");
 
+        IReadOnlyList<Point[]>? strokes = known
+            ? BuildCanvasStrokes(subject, canvasBounds)
+            : await customStrokePlanner!(subject, canvasBounds, ct).ConfigureAwait(false);
+        if (strokes == null || strokes.Count == 0)
+            throw new InvalidOperationException($"Paint is open, but I didn't recognize \"{subject}\". Try 'draw a house', 'draw an elephant', 'draw a flower', 'draw a car', 'draw a star', or 'draw a tree'.");
+
         if (needsBrushSwitch)
             TrySelectPaintTool(hwnd, "PencilTool", "Pencil", ct);
 
         if (!string.IsNullOrWhiteSpace(color))
             TrySelectPaintTool(hwnd, "", color, ct);
 
-        var strokes = BuildCanvasStrokes(subject, canvasBounds);
         await Task.Run(() =>
         {
             foreach (var stroke in strokes)
@@ -249,6 +411,50 @@ internal static class PaintDrawer
         }, ct).ConfigureAwait(false);
 
         return $"Drew a {subject} in Paint.";
+    }
+
+    internal static IReadOnlyList<Point[]>? ParseNormalizedStrokeJson(string rawJson, Rectangle safeCanvasBounds)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson) || safeCanvasBounds.Width < 40 || safeCanvasBounds.Height < 40) return null;
+        string clean = rawJson.Trim();
+        if (clean.StartsWith("```", StringComparison.Ordinal))
+            clean = Regex.Replace(clean, @"^`{3}(?:json)?\s*|\s*`{3}$", "", RegexOptions.IgnoreCase).Trim();
+        int brace = clean.IndexOf('{');
+        int end = clean.LastIndexOf('}');
+        if (brace < 0 || end <= brace) return null;
+        clean = clean[brace..(end + 1)];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(clean);
+            if (!doc.RootElement.TryGetProperty("strokes", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return null;
+            int w = safeCanvasBounds.Width;
+            int h = safeCanvasBounds.Height;
+            int side = Math.Min(w, h);
+            int originX = safeCanvasBounds.X + (w - side) / 2;
+            int originY = safeCanvasBounds.Y + (h - side) / 2;
+            var strokes = new List<Point[]>(14);
+            foreach (var strokeEl in arr.EnumerateArray())
+            {
+                if (strokes.Count >= 14 || strokeEl.ValueKind != JsonValueKind.Array) continue;
+                var pts = new List<Point>(40);
+                foreach (var ptEl in strokeEl.EnumerateArray())
+                {
+                    if (pts.Count >= 40 || ptEl.ValueKind != JsonValueKind.Array || ptEl.GetArrayLength() < 2) continue;
+                    if (!ptEl[0].TryGetDouble(out double nx) || !ptEl[1].TryGetDouble(out double ny)) continue;
+                    if (!double.IsFinite(nx) || !double.IsFinite(ny)) continue;
+                    nx = Math.Clamp(nx, 0.05, 0.95);
+                    ny = Math.Clamp(ny, 0.05, 0.95);
+                    pts.Add(new Point(
+                        Math.Clamp(originX + (int)Math.Round(nx * side), safeCanvasBounds.Left, safeCanvasBounds.Right - 1),
+                        Math.Clamp(originY + (int)Math.Round(ny * side), safeCanvasBounds.Top, safeCanvasBounds.Bottom - 1)));
+                }
+                if (pts.Count >= 2) strokes.Add([.. pts]);
+            }
+            return strokes.Count > 0 ? strokes : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private static (Rectangle SafeCanvasBounds, bool NeedsBrushSwitch) LocatePaintCanvasAndTool(nint hwnd)

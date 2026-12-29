@@ -78,6 +78,7 @@ internal static class Program
             ActionPolicyChecks.Run();
             ControlBoundaryChecks.RunDisplayChanges();
             SkydiveAcceptanceChecks.Run();
+            PlanInterruptionChecks.Run();
             ConversationChecks.Run();
             AudioPipelineChecks.Run();
             TamilVoiceChecks.Run();

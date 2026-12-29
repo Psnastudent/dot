@@ -17,6 +17,12 @@
       </Border>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
         <Button x:Name="HudMicButton" Style="{StaticResource Glyph}" Content="&#xE720;" Foreground="{DynamicResource Accent}" AutomationProperties.Name="Talk / Pause Skydive (Ctrl+Alt+V)" Click="MicClicked"/>
+        <Button x:Name="HudPausePlanButton" Content="Pause" Visibility="Collapsed" FontSize="12" Padding="8,6" Margin="0,0,2,0"
+                AutomationProperties.Name="Pause plan after the current step" Click="PausePlanClicked"
+                Foreground="{DynamicResource Warning}" Background="{DynamicResource WarningWash}"/>
+        <Button x:Name="HudPausedPlansButton" Content="Paused" Visibility="Collapsed" FontSize="12" Padding="8,6" Margin="0,0,2,0"
+                AutomationProperties.Name="Show paused plans in Skydive" Click="OpenClicked"
+                Foreground="{DynamicResource Accent}" Background="{DynamicResource Wash}"/>
         <Button x:Name="HudStopButton" Content="Stop" FontSize="12" Padding="10,6" Margin="2,0,4,0" Foreground="{DynamicResource Danger}" Background="{DynamicResource DangerWash}" AutomationProperties.Name="Stop Skydive" Click="StopClicked"/>
         <Button x:Name="HudExpandButton" Style="{StaticResource Glyph}" Content="&#xE740;" AutomationProperties.Name="Open Skydive panel" Click="OpenClicked"/>
         <Button Style="{StaticResource Glyph}" Content="&#xE711;" AutomationProperties.Name="Hide HUD" Click="CloseClicked"/>

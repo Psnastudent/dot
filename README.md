@@ -41,6 +41,9 @@ Switch providers from the bottom composer selector without cross-leaking local d
 - **Attach screenshot & Watch window**: Pick PNG/JPEG files with zoom preview before attaching, or verify Gmail identity for **Watch window** (`Approve & attach` per snapshot).
 
 ### 2. Skydive Hands-Free Voice Automation (`Skydive`)
+
+**Pause and resume a plan** in local Commands mode. Choose **Step once** in a plan preview, or use **Pause plan** while it runs. Run a different command, return to the original app, then choose **Review & resume** to approve only what remains. [Try a two-step example](docs/guide.md#interrupt-and-resume-a-plan).
+
 The local development build includes [Skydive workspaces and a hands-on test guide](docs/skydive-upgrade.md), [review findings](docs/skydive-validation.md) and [speech measurements on the i3](docs/skydive-speech-evidence.md). The linked release and walkthrough above predate this upgrade.
 
 **Start with Test voice.** Recognition of real Tamil and mixed speech was unreliable in the small replay set. Use typed input for important details. Skydive requires a button click to approve messages and close requests.

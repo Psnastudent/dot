@@ -17,13 +17,15 @@ public partial class SkydiveHud : Window
     private readonly Action onMic;
     private readonly Action onStop;
     private readonly Action onOpenPanel;
+    private readonly Action? onPausePlan;
     private bool allowClose;
 
-    internal SkydiveHud(Action onMic, Action onStop, Action onOpenPanel)
+    internal SkydiveHud(Action onMic, Action onStop, Action onOpenPanel, Action? onPausePlan = null)
     {
         this.onMic = onMic;
         this.onStop = onStop;
         this.onOpenPanel = onOpenPanel;
+        this.onPausePlan = onPausePlan;
         InitializeComponent();
         WindowPrivacy.Protect(this);
         SourceInitialized += (_, _) => ApplyNoActivate();
@@ -32,6 +34,18 @@ public partial class SkydiveHud : Window
     }
 
     internal void AllowClose() => allowClose = true;
+
+    internal void UpdatePlanControls(bool running, bool pausing, int pausedCount)
+    {
+        HudPausePlanButton.Visibility = running && onPausePlan != null ? Visibility.Visible : Visibility.Collapsed;
+        HudPausePlanButton.IsEnabled = !pausing;
+        HudPausePlanButton.Content = pausing ? "Pausing…" : "Pause";
+        HudPausedPlansButton.Visibility = !running && pausedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HudPausedPlansButton.Content = pausedCount > 1 ? $"{pausedCount} paused" : "Paused";
+        System.Windows.Automation.AutomationProperties.SetName(HudMicButton, running
+            ? "Finish this step and listen for one interruption (Ctrl+Alt+V)"
+            : "Talk / Pause Skydive (Ctrl+Alt+V)");
+    }
 
     internal static (string Title, string Subtitle) FormatStatus(SkydiveState state, string detail)
     {
@@ -115,6 +129,7 @@ public partial class SkydiveHud : Window
     }
 
     private void MicClicked(object sender, RoutedEventArgs e) => onMic();
+    private void PausePlanClicked(object sender, RoutedEventArgs e) => onPausePlan?.Invoke();
     private void StopClicked(object sender, RoutedEventArgs e) => onStop();
     private void OpenClicked(object sender, RoutedEventArgs e) => onOpenPanel();
     private void CloseClicked(object sender, RoutedEventArgs e) => Hide();

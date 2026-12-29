@@ -92,23 +92,77 @@ internal static class WhatsAppBridge
         var session = LiveSession(page, ct);
         var editor = ExactElement(session.Root, composer);
         var recipient = ExactElement(session.Root, header);
-        if (!editor.TryGetCurrentPattern(ValuePattern.Pattern, out var editorPattern) ||
-            editorPattern is not ValuePattern value || value.Current.IsReadOnly)
-            throw new InvalidOperationException("I couldn't verify an empty WhatsApp message box. Review the chat and any existing draft manually.");
-
-        // Set a specific accessible editor. Never paste, inject Enter, or put a private draft in a URL.
-        if (!StillMatches(editor, composer) || !StillMatches(recipient, header) || value.Current.Value.Length > 0)
+        // Try ValuePattern first; for ContentEditable React composers on Chrome/Edge, fall back to verified focused insertion without pressing Enter.
+        if (!StillMatches(editor, composer) || !StillMatches(recipient, header))
             throw UnverifiedChat();
-        EnsureCurrent(session, page, ct);
-        verifyApproval();
-        ct.ThrowIfCancellationRequested();
-        value.SetValue(message);
-        await Task.Delay(350, ct).ConfigureAwait(false);
+
+        bool insertedViaFocus = false;
+        if (editor.TryGetCurrentPattern(ValuePattern.Pattern, out var editorPattern) &&
+            editorPattern is ValuePattern value)
+        {
+            if (value.Current.IsReadOnly)
+                throw new InvalidOperationException("I couldn't verify an empty WhatsApp message box. Review the chat and any existing draft manually.");
+            if (value.Current.Value.Length > 0)
+                throw UnverifiedChat();
+            EnsureCurrent(session, page, ct);
+            verifyApproval();
+            ct.ThrowIfCancellationRequested();
+            value.SetValue(message);
+            await Task.Delay(350, ct).ConfigureAwait(false);
+        }
+        else if (!page.ProcessName.Equals("WhatsApp", StringComparison.OrdinalIgnoreCase))
+        {
+            EnsureCurrent(session, page, ct);
+            verifyApproval();
+            ct.ThrowIfCancellationRequested();
+            editor.SetFocus();
+            await Task.Delay(90, ct).ConfigureAwait(false);
+            if (!TryInsertIntoFocusedEditor(session.Root, page.WindowHandle, editor, message, ct))
+                throw new InvalidOperationException("I couldn't type into the WhatsApp message box safely. Review and send manually.");
+            insertedViaFocus = true;
+            await Task.Delay(300, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            throw new InvalidOperationException("I couldn't verify an empty WhatsApp message box. Review the chat and any existing draft manually.");
+        }
 
         var ready = await CaptureAsync(page.WindowHandle, ct).ConfigureAwait(false);
+        // On Chrome WhatsApp Web, ValuePattern.SetValue may not fire React's input listener to reveal the Send button.
+        if (!insertedViaFocus && !page.ProcessName.Equals("WhatsApp", StringComparison.OrdinalIgnoreCase) &&
+            VerifiedComposer(ready, target) is { } checkComp && SendButton(ready, checkComp) == null)
+        {
+            EnsureCurrent(session, page, ct);
+            verifyApproval();
+            editor.SetFocus();
+            await Task.Delay(90, ct).ConfigureAwait(false);
+            // Clear partial SetValue text if React kept DOM text without updating state, then insert safely via TextInputService
+            if (ReadEditorDraftText(editor, out _).Trim() == message)
+            {
+                InputDriver.PressVerifiedCombo(page.WindowHandle, verifyApproval, InputDriver.VkControl, (ushort)'A');
+                InputDriver.PressKeyInWindow(page.WindowHandle, InputDriver.VkBack);
+                await Task.Delay(60, ct).ConfigureAwait(false);
+            }
+            if (TryInsertIntoFocusedEditor(session.Root, page.WindowHandle, editor, message, ct))
+            {
+                await Task.Delay(350, ct).ConfigureAwait(false);
+                ready = await CaptureAsync(page.WindowHandle, ct).ConfigureAwait(false);
+            }
+        }
+
         const string review = "I couldn't verify the WhatsApp draft and Send button. Check the recipient and draft in WhatsApp before sending manually.";
-        if (!SameConversation(page, ready, target) || VerifiedComposer(ready, target) is not { } active ||
-            ChatHeader(ready, active, target) is not { } currentHeader || SendButton(ready, active) is not { } button)
+        ScreenTarget? active = VerifiedComposer(ready, target);
+        ScreenTarget? currentHeader = active != null ? ChatHeader(ready, active, target) : null;
+        ScreenTarget? button = active != null ? SendButton(ready, active) : null;
+        for (int wait = 0; wait < 4 && (active == null || button == null); wait++)
+        {
+            await Task.Delay(180, ct).ConfigureAwait(false);
+            ready = await CaptureAsync(page.WindowHandle, ct).ConfigureAwait(false);
+            active = VerifiedComposer(ready, target);
+            currentHeader = active != null ? ChatHeader(ready, active, target) : null;
+            button = active != null ? SendButton(ready, active) : null;
+        }
+        if (!SameConversation(page, ready, target) || active == null || currentHeader == null || button == null)
             throw new InvalidOperationException(review);
 
         // Resolve the button, editor and recipient inside one fresh document. A new tab or a
@@ -121,18 +175,17 @@ internal static class WhatsAppBridge
         var currentRecipient = ExactElement(final.Root, currentHeader);
         if (!send.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke) ||
             invoke is not InvokePattern press || !Automation.Compare(editor, current) ||
-            !Automation.Compare(recipient, currentRecipient) ||
-            !current.TryGetCurrentPattern(ValuePattern.Pattern, out var currentPattern) ||
-            currentPattern is not ValuePattern draft)
+            !Automation.Compare(recipient, currentRecipient))
             throw new InvalidOperationException(review);
 
         if (!StillMatches(send, button) || !StillMatches(current, active) ||
             !StillMatches(currentRecipient, currentHeader))
             throw new InvalidOperationException(review);
         EnsureCurrent(final, ready, ct);
+        string actualDraft = ReadEditorDraftText(current, out bool isReadOnly);
         // UIA reads may block. Recheck the exact draft and approval after them,
         // leaving no waits between the final authorization and invocation.
-        if (!MatchesDraft(message, draft.Current.Value, draft.Current.IsReadOnly) ||
+        if (!MatchesDraft(message, actualDraft, isReadOnly) ||
             !InputDriver.SameWindow(ready.WindowHandle, GetForegroundWindow()))
             throw new InvalidOperationException(review);
         verifyApproval();
@@ -178,10 +231,44 @@ internal static class WhatsAppBridge
 
     private static bool MatchesRecipient(string label, WhatsAppRecipient target)
     {
-        string name = label.Trim();
-        return target.PhoneDigits.Length > 0
-            ? Regex.IsMatch(name, @"^\+?[0-9 ()-]+$") && ExtractDigits(name) == target.PhoneDigits
-            : name.Length > 0 && name.Equals(target.DisplayName, StringComparison.OrdinalIgnoreCase);
+        string raw = (label ?? "").Trim();
+        if (raw.Length == 0) return false;
+        if (target.PhoneDigits.Length > 0)
+            return Regex.IsMatch(raw, @"^\+?[0-9 ()-]+$") && ExtractDigits(raw) == target.PhoneDigits;
+
+        string primary = ExtractPrimaryTitle(raw);
+        if (primary.Equals(target.DisplayName, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Allow space-insensitive comparison (e.g. "Vidhya Dharanesh" vs "VidhyaDharanesh")
+        // only when boilerplate was stripped rather than merging extra words like "Sam Work".
+        return !raw.Contains(" Work", StringComparison.OrdinalIgnoreCase) &&
+               CollapseSpacesAndPunct(primary).Equals(CollapseSpacesAndPunct(target.DisplayName), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ExtractPrimaryTitle(string raw)
+    {
+        string line = raw;
+        if (raw.Contains('\n') || raw.Contains('\r'))
+        {
+            var lines = raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            line = lines.FirstOrDefault(l => !l.Equals("Pinned", StringComparison.OrdinalIgnoreCase) &&
+                                             !l.Equals("Muted", StringComparison.OrdinalIgnoreCase)) ?? raw;
+        }
+        line = Regex.Replace(line,
+            @"(?:,\s*|\s+)(?:click here for contact info|tap here for contact info|profile details|online|typing\.\.\.)[.!?]*$",
+            "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Trim();
+        return line;
+    }
+
+    private static string CollapseSpacesAndPunct(string s)
+    {
+        var sb = new System.Text.StringBuilder(s.Length);
+        foreach (char c in s)
+        {
+            if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+        }
+        return sb.ToString();
     }
 
     private static IEnumerable<ScreenTarget> Controls(ScreenSnapshot page) =>
@@ -193,41 +280,73 @@ internal static class WhatsAppBridge
 
     internal static ScreenTarget? SearchBox(ScreenSnapshot page) =>
         Only(Controls(page).Where(c => c.Role is "Edit" or "Document" &&
-            c.Label.ToLowerInvariant() is "search or start a new chat" or "search chats" or "search" or
+            c.Label.ToLowerInvariant() is "search or start a new chat" or "search or start new chat" or
+                "search input textbox" or "search chats" or "search" or
                 "தேடு" or "தேடுக" or "அரட்டைகளைத் தேடுங்கள்" or "தேடுங்கள் அல்லது புதிய அரட்டையைத் தொடங்குங்கள்"));
 
     internal static IReadOnlyList<ScreenTarget> FindChatRows(ScreenSnapshot page, WhatsAppRecipient target)
     {
         var search = SearchBox(page);
-        return Controls(page).Where(c => MatchesRecipient(c.Label, target) &&
-            (c.Role == "ListItem" || c.Role == "Button" && search != null) &&
+        var raw = Controls(page).Where(c => MatchesRecipient(c.Label, target) &&
+            (c.Role is "ListItem" or "Option" || c.Role is "Button" or "Group" && search != null) &&
             (search == null || c.Bounds.Top >= search.Bounds.Bottom &&
              c.Bounds.Left < search.Bounds.Right && c.Bounds.Right > search.Bounds.Left)).ToArray();
+        if (raw.Length <= 1) return raw;
+
+        // Chromium WhatsApp Web can expose nested ListItem/Group/Button wrappers for one single chat card.
+        var ordered = raw
+            .OrderByDescending(c => c.Role == "ListItem" ? 2 : c.Role == "Button" ? 1 : 0)
+            .ThenByDescending(c => c.Bounds.Width * c.Bounds.Height)
+            .ToArray();
+        var deduped = new List<ScreenTarget>(ordered.Length);
+        foreach (var item in ordered)
+        {
+            bool nestedSameCard = deduped.Any(existing =>
+                existing.Bounds.Contains(item.Bounds) ||
+                item.Bounds.Contains(existing.Bounds) ||
+                (Math.Abs(existing.Bounds.Y - item.Bounds.Y) <= 8 && Math.Abs(existing.Bounds.Left - item.Bounds.Left) <= 40));
+            if (!nestedSameCard) deduped.Add(item);
+        }
+        return [.. deduped];
     }
 
     internal static ScreenTarget? VerifiedComposer(ScreenSnapshot page, WhatsAppRecipient target)
     {
         var composer = Only(Controls(page).Where(c => c.Role is "Edit" or "Document" &&
-            c.Label.ToLowerInvariant() is "type a message" or "message" or "type a message here" or
-                "செய்தி" or "செய்தியைத் தட்டச்சு செய்யவும்" or "செய்தியை உள்ளிடவும்" or "ஒரு செய்தியைத் தட்டச்சு செய்யவும்" &&
+            IsComposerLabel(c.Label) &&
             c.Bounds.Top >= page.WindowBounds.Top + page.WindowBounds.Height / 2));
         if (composer == null || FindChatRows(page, target).Count > 1) return null;
 
         return ChatHeader(page, composer, target) == null ? null : composer;
     }
 
+    private static bool IsComposerLabel(string label)
+    {
+        string lower = (label ?? "").Trim().ToLowerInvariant();
+        if (lower is "type a message" or "message" or "type a message here" or "type message" or
+            "செய்தி" or "செய்தியைத் தட்டச்சு செய்யவும்" or "செய்தியை உள்ளிடவும்" or "ஒரு செய்தியைத் தட்டச்சு செய்யவும்")
+            return true;
+        return lower.StartsWith("type to ", StringComparison.Ordinal) && lower.Length > "type to ".Length;
+    }
+
     // A matching sidebar row, OCR word, search input, or old message is not the active chat header.
-    private static ScreenTarget? ChatHeader(ScreenSnapshot page, ScreenTarget composer, WhatsAppRecipient target) =>
-        Only(Controls(page).Where(c => c.Role == "Button" &&
+    private static ScreenTarget? ChatHeader(ScreenSnapshot page, ScreenTarget composer, WhatsAppRecipient target)
+    {
+        bool InHeaderArea(ScreenTarget c) =>
             c.Bounds.Top < page.WindowBounds.Top + page.WindowBounds.Height / 3 &&
             c.Bounds.Right > composer.Bounds.Left && c.Bounds.Left < composer.Bounds.Right &&
-            MatchesRecipient(c.Label, target)));
+            MatchesRecipient(c.Label, target);
+
+        return Only(Controls(page).Where(c => c.Role == "Button" && InHeaderArea(c)))
+            ?? Only(Controls(page).Where(c => c.Role is "Header" or "Heading" && InHeaderArea(c)))
+            ?? Only(Controls(page).Where(c => c.Role == "Text" && InHeaderArea(c)));
+    }
 
     internal static ScreenTarget? SendButton(ScreenSnapshot page, ScreenTarget composer) =>
         Only(Controls(page).Where(c => c.Role == "Button" &&
             c.Label.ToLowerInvariant() is "send" or "அனுப்பு" or "அனுப்பவும்" &&
             c.Bounds.Top < composer.Bounds.Bottom && c.Bounds.Bottom > composer.Bounds.Top &&
-            c.Bounds.Left >= composer.Bounds.Right - 5 && c.Bounds.Left <= composer.Bounds.Right + 160));
+            c.Bounds.Left >= composer.Bounds.Right - 8 && c.Bounds.Left <= composer.Bounds.Right + 220));
 
     internal static bool IsWhatsAppWeb(string address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps &&
@@ -236,11 +355,159 @@ internal static class WhatsAppBridge
     private static async Task<ScreenSnapshot> CaptureAsync(nint hwnd, CancellationToken ct)
     {
         if (GetForegroundWindow() != hwnd) throw UnverifiedChat();
-        var page = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
+        var page = await Task.Run(() => CaptureWhatsAppUiaSnapshot(hwnd), ct).WaitAsync(TimeSpan.FromMilliseconds(1600), ct).ConfigureAwait(false);
         if (page.IsSensitive)
             throw new InvalidOperationException("WhatsApp window was blocked by screen privacy checks.");
         if (GetForegroundWindow() != hwnd) throw UnverifiedChat();
         return page;
+    }
+
+    private static ScreenSnapshot CaptureWhatsAppUiaSnapshot(nint hwnd)
+    {
+        using var _ = new Dot.Capture.ScreenPicker.PhysicalPixels();
+        if (GetWindowThreadProcessId(hwnd, out uint pid) == 0 || pid == 0 || pid == (uint)Environment.ProcessId)
+            throw UnverifiedChat();
+        using var proc = Process.GetProcessById((int)pid);
+        string procName = proc.ProcessName;
+        string title = UiInspector.ReadWindowTitle(hwnd);
+        var winBounds = UiInspector.ReadWindowBounds(hwnd);
+
+        if (!InputDriver.IsWindowSafe(procName, title, () => Dot.Capture.ScreenSafety.IsRegularBrowser(hwnd)))
+            return new ScreenSnapshot(hwnd, procName, title, true, winBounds, [], "", [], DateTimeOffset.UtcNow);
+        try { if (winBounds.Width > 0 && winBounds.Height > 0) Dot.Capture.ScreenSafety.EnsureAllowed(winBounds); }
+        catch (InvalidOperationException)
+        {
+            return new ScreenSnapshot(hwnd, procName, title, true, winBounds, [], "", [], DateTimeOffset.UtcNow);
+        }
+
+        AutomationElement root = AutomationElement.FromHandle(hwnd);
+        AutomationElement crawlRoot = root;
+        if (!procName.Equals("WhatsApp", StringComparison.OrdinalIgnoreCase))
+        {
+            crawlRoot = ResolveVerifiedWhatsAppDocument(hwnd, root) ?? root;
+        }
+
+        var controls = CrawlWhatsAppControls(crawlRoot);
+        if (controls.Count == 0 && !procName.Equals("WhatsApp", StringComparison.OrdinalIgnoreCase))
+        {
+            WakeBrowserWebViewOnce(hwnd);
+            crawlRoot = ResolveVerifiedWhatsAppDocument(hwnd, root) ?? root;
+            controls = CrawlWhatsAppControls(crawlRoot);
+        }
+        return new ScreenSnapshot(hwnd, procName, title, false, winBounds, controls, "", [], DateTimeOffset.UtcNow);
+    }
+
+    private static IReadOnlyList<ScreenTarget> CrawlWhatsAppControls(AutomationElement root)
+    {
+        var list = new List<ScreenTarget>(96);
+        try
+        {
+            var cond = new OrCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Header),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Group),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem));
+            var displays = new Dictionary<nint, TargetDisplay>();
+            var found = root.FindAll(TreeScope.Descendants, cond);
+            foreach (AutomationElement el in found)
+            {
+                try
+                {
+                    var info = el.Current;
+                    if (info.IsOffscreen || info.IsPassword) continue;
+                    var rect = info.BoundingRectangle;
+                    string name = (info.Name ?? "").Trim();
+                    if (rect.IsEmpty || rect.Width < 4 || rect.Height < 4 || name.Length is 0 or > 260) continue;
+                    var bounds = new System.Drawing.Rectangle((int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height);
+                    string role = info.ControlType.ProgrammaticName.Replace("ControlType.", "");
+                    bool blocked = !info.IsEnabled || ActionPolicy.UnsafeDescriptor(info.AutomationId) ||
+                                   ActionPolicy.UnsafeDescriptor(info.HelpText);
+                    list.Add(new ScreenTarget(name, role, bounds, "UIA", string.Join(".", el.GetRuntimeId()), blocked)
+                    {
+                        Display = UiInspector.DisplayFor(bounds, displays)
+                    });
+                    if (list.Count >= 350) break;
+                }
+                catch { /* transient DOM change */ }
+            }
+        }
+        catch { /* inaccessible tree */ }
+        return list;
+    }
+
+    private static AutomationElement? ResolveVerifiedWhatsAppDocument(nint hwnd, AutomationElement root)
+    {
+        var docs = root.FindAll(TreeScope.Descendants, new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+            new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
+        AutomationElement? waDoc = null;
+        foreach (AutomationElement d in docs)
+        {
+            string url = "";
+            if (d.TryGetCurrentPattern(ValuePattern.Pattern, out var pat) && pat is ValuePattern vp)
+                url = (vp.Current.Value ?? "").Trim();
+            if (string.IsNullOrEmpty(url) || url.Equals("about:blank", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!IsWhatsAppWeb(url))
+                return null;
+            if (waDoc != null && !Automation.Compare(waDoc, d))
+                return null;
+            waDoc = d;
+        }
+        return waDoc;
+    }
+
+    private static void WakeBrowserWebViewOnce(nint hwnd)
+    {
+        const uint wmGetObject = 0x003D;
+        const uint smtoAbortIfHung = 0x0002;
+        const nint objIdClient = -4;
+        SendMessageTimeoutW(hwnd, wmGetObject, 0, objIdClient, smtoAbortIfHung, 40, out _);
+        EnumChildWindows(hwnd, (child, _) =>
+        {
+            var sb = new System.Text.StringBuilder(128);
+            if (GetClassNameW(child, sb, sb.Capacity) > 0 &&
+                sb.ToString().Contains("RenderWidgetHost", StringComparison.OrdinalIgnoreCase))
+                SendMessageTimeoutW(child, wmGetObject, 0, objIdClient, smtoAbortIfHung, 45, out _);
+            return true;
+        }, 0);
+    }
+
+    private static string ReadEditorDraftText(AutomationElement editor, out bool isReadOnly)
+    {
+        isReadOnly = false;
+        if (editor.TryGetCurrentPattern(ValuePattern.Pattern, out var vpObj) && vpObj is ValuePattern vp)
+        {
+            isReadOnly = vp.Current.IsReadOnly;
+            return vp.Current.Value ?? "";
+        }
+        if (editor.TryGetCurrentPattern(TextPattern.Pattern, out var tpObj) && tpObj is TextPattern tp)
+        {
+            string text = tp.DocumentRange.GetText(-1) ?? "";
+            return text.TrimEnd('\r', '\n');
+        }
+        isReadOnly = true;
+        return "";
+    }
+
+    private static bool TryInsertIntoFocusedEditor(AutomationElement sessionRoot, nint hwnd, AutomationElement expectedEditor, string text, CancellationToken ct)
+    {
+        var focused = AutomationElement.FocusedElement;
+        if (focused == null || !InputDriver.SameWindow(hwnd, GetForegroundWindow()))
+            return false;
+        bool sameOrChild = Automation.Compare(expectedEditor, focused);
+        if (!sameOrChild)
+        {
+            var p = TreeWalker.ControlViewWalker.GetParent(focused);
+            if (p != null) sameOrChild = Automation.Compare(expectedEditor, p);
+        }
+        if (!sameOrChild) return false;
+        var res = TextInputService.InsertText(text, hwnd, ct);
+        return res.Sent;
     }
 
     private sealed record Session(uint ProcessId, AutomationElement Root, string? Address);
@@ -261,11 +528,7 @@ internal static class WhatsAppBridge
         {
             if (page.ProcessName.ToLowerInvariant() is not ("chrome" or "msedge" or "firefox" or "brave"))
                 throw UnverifiedChat();
-            var documents = root.FindAll(TreeScope.Descendants, new AndCondition(
-                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
-                new PropertyCondition(AutomationElement.IsOffscreenProperty, false)));
-            if (documents.Count != 1) throw UnverifiedChat();
-            root = documents[0];
+            root = ResolveVerifiedWhatsAppDocument(page.WindowHandle, root) ?? throw UnverifiedChat();
             if (!root.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) ||
                 pattern is not ValuePattern location || !IsWhatsAppWeb(address = location.Current.Value))
                 throw UnverifiedChat();
@@ -332,9 +595,15 @@ internal static class WhatsAppBridge
         WhatsAppRecipient target, OverlayWindow? overlay, CancellationToken ct, Action? verifyApproval = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (!AppCatalog.FocusAppWindow("WhatsApp")) AppCatalog.Launch("WhatsApp");
+        if (!AppCatalog.FocusAppWindow("WhatsApp") && !TryFocusExistingBrowserWhatsAppTab())
+            AppCatalog.Launch("WhatsApp");
         nint hwnd = await WaitForWhatsAppWindowAsync(ct).ConfigureAwait(false);
         var page = await CaptureAsync(hwnd, ct).ConfigureAwait(false);
+        for (int w = 0; w < 6 && SearchBox(page) == null && VerifiedComposer(page, target) == null; w++)
+        {
+            await Task.Delay(500, ct).ConfigureAwait(false);
+            page = await CaptureAsync(hwnd, ct).ConfigureAwait(false);
+        }
         if (VerifiedComposer(page, target) != null) return page;
 
         var results = FindChatRows(page, target);
@@ -343,20 +612,55 @@ internal static class WhatsAppBridge
             if (SearchBox(page) is not { } search) throw UnverifiedChat();
             var searchSession = LiveSession(page, ct);
             var input = ExactElement(searchSession.Root, search);
-            if (!input.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) ||
-                pattern is not ValuePattern value || value.Current.IsReadOnly)
-                throw UnverifiedChat();
             string query = target.PhoneDigits.Length > 0 ? "+" + target.PhoneDigits : target.DisplayName;
-            if (value.Current.Value.Length > 0 && value.Current.Value != query)
-                throw new InvalidOperationException("Clear the existing WhatsApp search and try again.");
-            if (!StillMatches(input, search)) throw UnverifiedChat();
-            EnsureCurrent(searchSession, page, ct);
-            verifyApproval?.Invoke();
-            ct.ThrowIfCancellationRequested();
-            value.SetValue(query);
-            await Task.Delay(900, ct).ConfigureAwait(false);
+            if (input.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) &&
+                pattern is ValuePattern value)
+            {
+                if (value.Current.IsReadOnly)
+                    throw new InvalidOperationException("Clear the existing WhatsApp search and try again.");
+                if (value.Current.Value.Length > 0 && value.Current.Value != query)
+                    throw new InvalidOperationException("Clear the existing WhatsApp search and try again.");
+                if (!StillMatches(input, search)) throw UnverifiedChat();
+                EnsureCurrent(searchSession, page, ct);
+                verifyApproval?.Invoke();
+                ct.ThrowIfCancellationRequested();
+                value.SetValue(query);
+            }
+            else if (!page.ProcessName.Equals("WhatsApp", StringComparison.OrdinalIgnoreCase))
+            {
+                EnsureCurrent(searchSession, page, ct);
+                verifyApproval?.Invoke();
+                input.SetFocus();
+                await Task.Delay(80, ct).ConfigureAwait(false);
+                if (!TryInsertIntoFocusedEditor(searchSession.Root, hwnd, input, query, ct))
+                    throw UnverifiedChat();
+            }
+            else
+            {
+                throw UnverifiedChat();
+            }
+
+            await Task.Delay(700, ct).ConfigureAwait(false);
             page = await CaptureAsync(hwnd, ct).ConfigureAwait(false);
             results = FindChatRows(page, target);
+            if (results.Count == 0 && !page.ProcessName.Equals("WhatsApp", StringComparison.OrdinalIgnoreCase) &&
+                SearchBox(page) is { } retrySearch)
+            {
+                var retrySess = LiveSession(page, ct);
+                var retryInput = ExactElement(retrySess.Root, retrySearch);
+                if (ReadEditorDraftText(retryInput, out _).Length == 0)
+                {
+                    retryInput.SetFocus();
+                    await Task.Delay(80, ct).ConfigureAwait(false);
+                    TryInsertIntoFocusedEditor(retrySess.Root, hwnd, retryInput, query, ct);
+                }
+            }
+            for (int w = 0; w < 4 && results.Count == 0; w++)
+            {
+                await Task.Delay(350, ct).ConfigureAwait(false);
+                page = await CaptureAsync(hwnd, ct).ConfigureAwait(false);
+                results = FindChatRows(page, target);
+            }
         }
 
         if (results.Count > 1)
@@ -385,7 +689,17 @@ internal static class WhatsAppBridge
             ct.ThrowIfCancellationRequested();
             ((SelectionItemPattern)selection).Select();
         }
-        else throw UnverifiedChat();
+        else
+        {
+            if (!StillMatches(contact, row)) throw UnverifiedChat();
+            EnsureCurrent(chatSession, page, ct);
+            verifyApproval?.Invoke();
+            ct.ThrowIfCancellationRequested();
+            InputDriver.ClickAt(
+                row.Bounds.X + row.Bounds.Width / 2,
+                row.Bounds.Y + row.Bounds.Height / 2,
+                hwnd, false, false, null, ct);
+        }
 
         await Task.Delay(500, ct).ConfigureAwait(false);
         var chat = await CaptureAsync(hwnd, ct).ConfigureAwait(false);
@@ -393,12 +707,30 @@ internal static class WhatsAppBridge
         return chat;
     }
 
+    private static bool TryFocusExistingBrowserWhatsAppTab()
+    {
+        foreach (string browser in new[] { "Chrome", "Microsoft Edge", "Firefox", "Brave" })
+        {
+            foreach (var win in AppCatalog.FindMatchingWindows(browser))
+            {
+                try
+                {
+                    InputDriver.EnsureSafeTarget(win.Handle);
+                    if (BrowserControlService.TrySwitchNamedTab(win.Handle, "WhatsApp") != null)
+                        return AppCatalog.FocusWindowHandle(win.Handle);
+                }
+                catch { /* ignore protected window or missing tab */ }
+            }
+        }
+        return false;
+    }
+
     private static async Task<nint> WaitForWhatsAppWindowAsync(CancellationToken ct)
     {
-        for (int attempt = 0; attempt < 12; attempt++)
+        for (int attempt = 0; attempt < 24; attempt++)
         {
             ct.ThrowIfCancellationRequested();
-            if (AppCatalog.FocusAppWindow("WhatsApp"))
+            if (AppCatalog.FocusAppWindow("WhatsApp") || (attempt % 4 == 2 && TryFocusExistingBrowserWhatsAppTab()))
             {
                 await Task.Delay(200, ct).ConfigureAwait(false);
                 nint fg = GetForegroundWindow();
@@ -418,6 +750,10 @@ internal static class WhatsAppBridge
     private static string ExtractDigits(string input) =>
         new(input.Where(char.IsDigit).ToArray());
 
+    private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, EnumWindowsProc callback, nint lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, System.Text.StringBuilder name, int capacity);
+    [DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
 

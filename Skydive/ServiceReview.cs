@@ -141,11 +141,15 @@ public partial class SkydiveView
         var choice = decision = new(TaskCreationOptions.RunContinuationsAsynchronously);
         reviewed = packet;
         shownReview = preview;
-        ReviewTitle.Text = packet == null ? "Review the plan" : "Review before sharing";
+        bool resuming = packet == null && Orchestrator.ReviewingResume;
+        ReviewTitle.Text = packet != null ? "Review before sharing" : resuming ? "Review remaining steps" : "Review the plan";
         ReviewHint.Text = packet == null
             ? "Stop interrupts remaining steps. Changes already made may remain. Sending and closing need separate approval."
             : "Provider usage limits and charges may apply. Your screen, notes and chat history stay local.";
-        ApproveShare.Content = packet == null ? "Start plan" : "Approve send";
+        ApproveShare.Content = packet != null ? "Approve send" : resuming ? "Resume plan" : "Start plan";
+        StepOnce.Visibility = packet == null && Orchestrator.ReviewingStepCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (StepOnce.Visibility == Visibility.Visible)
+            ReviewHint.Text = "Step once runs only the first step and pauses. Stop clears paused plans. Sending and closing still need separate approval.";
         SessionPanel.Visibility = Visibility.Collapsed;
         OptionsButton.IsEnabled = false;
         ProviderReview.Visibility = Visibility.Visible;
@@ -164,6 +168,7 @@ public partial class SkydiveView
             reviewed = null;
             shownReview = null;
             decision = null;
+            StepOnce.Visibility = Visibility.Collapsed;
             ReviewBody.Clear();
             OptionsButton.IsEnabled = true;
             ProviderReview.Visibility = Visibility.Collapsed;
@@ -186,6 +191,13 @@ public partial class SkydiveView
     }
 
     private void CancelShareClicked(object sender, RoutedEventArgs e) => CancelShare();
+
+    private void StepOnceClicked(object sender, RoutedEventArgs e)
+    {
+        if (reviewed != null || decision == null || decision.Task.IsCompleted || !StepOnce.IsVisible) return;
+        Orchestrator.StepOnceRequested = true;
+        ApproveShareClicked(sender, e);
+    }
 
     private async void ListenClipClicked(object sender, RoutedEventArgs e)
     {

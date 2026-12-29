@@ -59,6 +59,9 @@
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11">
       <Button x:Name="OptionsButton" DockPanel.Dock="Right" Content="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" AutomationProperties.Name="Skydive options" Click="ToggleOptions" Style="{StaticResource Chip}" Margin="5,0,0,0"/>
       <Button x:Name="StopButton" DockPanel.Dock="Right" Content="Stop" Click="StopClicked" Style="{StaticResource Chip}" Foreground="{DynamicResource Danger}" Background="{DynamicResource DangerWash}" Margin="5,0,0,0"/>
+      <Button x:Name="PausePlanButton" DockPanel.Dock="Right" Content="Pause plan" Visibility="Collapsed" Click="PausePlanClicked"
+              AutomationProperties.HelpText="Finish the current step and keep the remaining steps for review."
+              Style="{StaticResource Chip}" Background="{DynamicResource WarningWash}" Foreground="{DynamicResource Warning}" Margin="5,0,0,0"/>
       <Button x:Name="HudButton" DockPanel.Dock="Right" Content="Mini" Click="ToggleHud" Style="{StaticResource Chip}"/>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <TextBlock Text="Skydive" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
@@ -119,6 +122,21 @@
           <TextBlock x:Name="WatchStatus" Text="Watch off · local only" AutomationProperties.LiveSetting="Polite"
                      Foreground="{DynamicResource Secondary}" FontSize="12" VerticalAlignment="Center"/>
         </DockPanel>
+        <Border x:Name="PausedPlanCard" DockPanel.Dock="Top" Visibility="Collapsed" Background="{DynamicResource Card}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="14" Padding="10,8" Margin="0,7,0,0">
+          <StackPanel>
+            <DockPanel>
+              <Button x:Name="DiscardPlanButton" DockPanel.Dock="Right" Content="Discard" Click="DiscardPlanClicked"
+                      AutomationProperties.Name="Discard latest paused plan" Style="{StaticResource Chip}" Padding="8,6" Margin="5,0,0,0"/>
+              <Button x:Name="ResumePlanButton" DockPanel.Dock="Right" Content="Review &amp; resume" Click="ResumePlanClicked"
+                      AutomationProperties.HelpText="Check the latest paused plan and destination before restarting."
+                      Style="{StaticResource Chip}" Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}" Padding="8,6"/>
+              <TextBlock x:Name="PausedPlanTitle" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,5,0"
+                         AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBlock x:Name="PausedPlanHint" Foreground="{DynamicResource Secondary}" FontSize="12" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
         <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <TextBox x:Name="CommandInput" MaxLength="800" KeyDown="CommandKeyDown" TextChanged="CommandInputChanged" Style="{StaticResource CompactInput}" Padding="10,7" AutomationProperties.Name="Skydive input"/>
@@ -270,6 +288,9 @@
             <Button Name="ListenClip" Content="Play the exact recording" Style="{StaticResource Chip}" Click="ListenClipClicked" Margin="0,0,0,7"/>
             <UniformGrid Rows="1">
               <Button Name="ApproveShare" Click="ApproveShareClicked" Content="Approve send" Style="{StaticResource Solid}" Margin="0,0,6,0"/>
+              <Button x:Name="StepOnce" Content="Step once" Click="StepOnceClicked" Visibility="Collapsed" Style="{StaticResource Chip}"
+                      Margin="0,0,6,0" Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}"
+                      AutomationProperties.HelpText="Run just the first step, then pause for review."/>
               <Button Click="CancelShareClicked" Content="Cancel" Style="{StaticResource Chip}"/>
             </UniformGrid>
           </StackPanel>

@@ -873,6 +873,62 @@ internal static class SkydiveChecks
         Click(panel.SoundButton);
         Check(prefs.VoiceEnabled && panel.SkydiveView.MicButton.IsEnabled, "unmuting restores Skydive mic");
 
+        // v1.12.2 regressions: notes ambiguity candidates, compose & type vs literal typing, quick local math/time,
+        // WhatsApp "send <msg> message to <to>", built-in Paint elephant + AI stroke JSON parser.
+        Check(AppCatalog.IsDocumentationShortcut("Git Release Notes", "") &&
+              AppCatalog.IsDocumentationShortcut("Release Notes", @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\VideoLAN\Release Notes.lnk") &&
+              AppCatalog.IsDocumentationShortcut("Docs", @"C:\Program Files\Git\ReleaseNotes.html") &&
+              !AppCatalog.IsDocumentationShortcut("Sticky Notes", "stickynotes.exe"),
+            "AppCatalog filters non-app documentation shortcuts while keeping real Notes apps");
+
+        bool multiMatched = false;
+        try
+        {
+            AppCatalog.MatchEntry("notes",
+            [
+                new AppEntry("Sticky Notes", "stickynotes.exe", false),
+                new AppEntry("Sticky Notes (new)", "Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App", true)
+            ]);
+        }
+        catch (InvalidOperationException ex)
+        {
+            multiMatched = ex.Message.Contains("Sticky Notes", StringComparison.Ordinal) &&
+                           ex.Message.Contains("Sticky Notes (new)", StringComparison.Ordinal);
+        }
+        Check(multiMatched, "ambiguous app error lists candidate names");
+
+        Check(SkydiveParser.Parse("what is 3+7", false, false) is { Intent: SkydiveIntent.ChatAnswer, Text: "3+7 = 10" },
+            "quick local arithmetic evaluates without cold LLM");
+        Check(SkydiveParser.Parse("calculate (12 + 8) * 3", false, false) is { Intent: SkydiveIntent.ChatAnswer, Text: "(12 + 8) * 3 = 60" },
+            "quick local arithmetic supports parentheses and multiplication");
+        Check(SkydiveParser.Parse("what time is it", false, false) is { Intent: SkydiveIntent.ChatAnswer, Text.Length: > 4 },
+            "quick local time evaluates instantly");
+
+        var composeCompound = SkydiveParser.TryParseMultiStep("open notepad and type answer for human values", false, false);
+        Check(composeCompound is
+            [
+                { Intent: SkydiveIntent.OpenApp, Target: "Notepad" },
+                { Intent: SkydiveIntent.ComposeAndType, Target: "answer", Text: "human values" }
+            ],
+            "open notepad and type answer for human values splits into OpenApp + ComposeAndType");
+        Check(SkydiveParser.Parse("type AliSharjeell/BUADive", false, false) is { Intent: SkydiveIntent.TypeText, Text: "AliSharjeell/BUADive" },
+            "literal type command keeps verbatim text unaffected by ComposeAndType");
+        Check(SkydiveParser.Parse("send hi message to vidhyaDharanesh", false, false) is
+            { Intent: SkydiveIntent.WhatsAppSend, Recipient: "vidhyaDharanesh", Body: "hi" },
+            "WhatsApp send <msg> message to <recipient> parses cleanly");
+        Check(PaintDrawer.IsKnownShape("elephant") &&
+              SkydiveParser.Parse("draw an elephant", false, false) is { Intent: SkydiveIntent.PaintDraw, Target: "elephant" } &&
+              SkydiveParser.Parse("draw a dinosaur in paint", false, false) is { Intent: SkydiveIntent.PaintDraw, Target: "dinosaur", Provider: "Paint" },
+            "Paint elephant built-in and custom Paint subject parse cleanly");
+        var customCanvas = new System.Drawing.Rectangle(100, 100, 400, 300);
+        var parsedStrokes = PaintDrawer.ParseNormalizedStrokeJson(
+            "```json\n{\"strokes\":[[[0.2,0.2],[0.8,0.2],[0.8,0.8]]]}\n```", customCanvas);
+        Check(parsedStrokes is [{ Length: 3 }] &&
+              parsedStrokes[0].All(pt => customCanvas.Contains(pt)),
+            "PaintDrawer parses fenced normalized stroke JSON inside canvas bounds");
+        Check(PaintDrawer.ParseNormalizedStrokeJson("not json", customCanvas) == null,
+            "PaintDrawer rejects invalid stroke JSON safely");
+
         Click(panel.TabChat);
         Console.WriteLine("PASS Skydive UI tab, integrated Google login, and voice confirmation flow");
     }

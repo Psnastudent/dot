@@ -9,6 +9,7 @@ internal enum SkydiveIntent
     StartDictation,
     StopDictation,
     TypeText,
+    ComposeAndType,
     KeyAction,
     ClickTarget,
     Scroll,

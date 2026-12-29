@@ -53,7 +53,33 @@ internal static class TextInputService
     private const int GwlStyle = -16;
     private const int EsPassword = 0x0020;
 
-    internal static TextInsertResult InsertText(string text, nint targetWindow = 0, CancellationToken ct = default)
+    // UIA distinguishes fields in applications whose controls share a native window.
+    // Retain only an opaque ID while paused, never a copy of the field contents.
+    internal static string ReadFieldIdentity(nint window, AutomationElement? element = null)
+    {
+        const string error = "I couldn't verify the original text field. Focus it and start a new plan.";
+        if (!InputDriver.IsForeground(window)) throw new InvalidOperationException(error);
+        try
+        {
+            var field = element ?? AutomationElement.FocusedElement;
+            if (field != null && field.Current.HasKeyboardFocus && !field.Current.IsPassword &&
+                field.Current.ProcessId == InputDriver.WindowProcessId(window) &&
+                field.GetRuntimeId() is { Length: > 0 } id && InputDriver.IsForeground(window))
+                return string.Join(".", id);
+        }
+        catch (ElementNotAvailableException) { }
+        catch (COMException) { }
+        throw new InvalidOperationException(error);
+    }
+
+    internal static void VerifyFieldIdentity(nint window, string expected, AutomationElement? element = null)
+    {
+        if (ReadFieldIdentity(window, element) != expected)
+            throw new InvalidOperationException("The focused field changed. No further text will be entered.");
+    }
+
+    internal static TextInsertResult InsertText(string text, nint targetWindow = 0, CancellationToken ct = default,
+        string? expectedField = null)
     {
         if (string.IsNullOrEmpty(text))
             return new(false, false, false, TextInsertMethod.None, "", "Nothing to type.");
@@ -64,6 +90,8 @@ internal static class TextInputService
 
         nint hwnd = targetWindow != 0 ? targetWindow : InputDriver.ResolveExternalTargetOrThrow();
         InputDriver.FocusAndVerifyExternalWindow(hwnd);
+        Action? checkField = expectedField == null ? null : () => VerifyFieldIdentity(hwnd, expectedField);
+        checkField?.Invoke();
         string appName = ReadProcessName(hwnd);
         if (string.IsNullOrWhiteSpace(appName)) appName = "the active window";
 
@@ -82,7 +110,8 @@ internal static class TextInputService
             beforeProbe.CanReadText && (beforeProbe.CurrentText?.Length ?? 0) == 0 &&
             !IsTerminalProcess(appName) && !IsChromiumProcess(appName))
         {
-            if (TrySetViaUiaValue(text))
+            ct.ThrowIfCancellationRequested();
+            if (TrySetViaUiaValue(text, hwnd, expectedField))
             {
                 primaryMethod = TextInsertMethod.UIAutomationValue;
                 didUiaSet = true;
@@ -92,20 +121,21 @@ internal static class TextInputService
         // Strategy 2: Clipboard-based Ctrl+V for long paragraphs, URLs, Tamil/emojis, or multi-char paste-safe fields.
         if (!didUiaSet && prefersClipboard && !IsTerminalProcess(appName))
         {
-            if (TryInsertViaClipboard(hwnd, text, ct))
+            checkField?.Invoke();
+            if (TryInsertViaClipboard(hwnd, text, ct, checkField))
             {
                 primaryMethod = TextInsertMethod.ClipboardPaste;
             }
             else
             {
-                InputDriver.TypeUnicode(text, hwnd, ct);
+                InputDriver.TypeUnicode(text, hwnd, ct, checkField);
                 primaryMethod = TextInsertMethod.UnicodeKeyboard;
             }
         }
         else if (!didUiaSet)
         {
             // Strategy 3: Per-character / surrogate-pair synchronized VK_PACKET typing.
-            InputDriver.TypeUnicode(text, hwnd, ct);
+            InputDriver.TypeUnicode(text, hwnd, ct, checkField);
             primaryMethod = TextInsertMethod.UnicodeKeyboard;
         }
 
@@ -153,6 +183,8 @@ internal static class TextInputService
                 Message: $"Typed and verified in {appName}.");
         }
 
+        if (expectedField != null)
+            throw new InvalidOperationException("Could not verify resumed typing. Check the text before trying again.");
         // Safe recovery once if readable text mismatched or nothing was inserted.
         var recovered = TryRecoverMismatch(hwnd, appName, text, primaryMethod, beforeProbe, afterProbe, ct);
         if (recovered != null)
@@ -322,7 +354,7 @@ internal static class TextInputService
         return false;
     }
 
-    private static bool TrySetViaUiaValue(string text)
+    private static bool TrySetViaUiaValue(string text, nint window = 0, string? expectedField = null)
     {
         try
         {
@@ -330,15 +362,16 @@ internal static class TextInputService
             if (focused == null || focused.Current.IsPassword || !focused.Current.HasKeyboardFocus) return false;
             if (focused.TryGetCurrentPattern(ValuePattern.Pattern, out var pat) && pat is ValuePattern vp && !vp.Current.IsReadOnly)
             {
+                if (expectedField != null) VerifyFieldIdentity(window, expectedField, focused);
                 vp.SetValue(text);
                 return true;
             }
         }
-        catch { /* fall back to clipboard / keystrokes */ }
+        catch when (expectedField == null) { /* fall back to clipboard / keystrokes */ }
         return false;
     }
 
-    private static bool TryInsertViaClipboard(nint hwnd, string text, CancellationToken ct)
+    private static bool TryInsertViaClipboard(nint hwnd, string text, CancellationToken ct, Action? checkField = null)
     {
         ClipboardSnapshot? saved = null;
         bool clipReplaced = false;
@@ -360,13 +393,14 @@ internal static class TextInputService
             {
                 ct.ThrowIfCancellationRequested();
                 InputDriver.EnsureSafeTarget(hwnd);
+                checkField?.Invoke();
             }, InputDriver.VkControl, (ushort)'V');
             Thread.Sleep(75);
             FlushWindowThreads(hwnd);
             return true;
         }
         catch (OperationCanceledException) { throw; }
-        catch
+        catch when (checkField == null)
         {
             return false;
         }

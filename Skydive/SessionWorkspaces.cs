@@ -41,6 +41,7 @@ internal sealed partial class SkydiveOrchestrator
     {
         if (disposed || PendingAction != null || InDictationMode || AskWatchedWindow != null) return false;
         CancelCurrentTurn();
+        ResetPlans();
         workspace = next;
         lock (conversationGate) conversation = new(ReplyLanguage, conversation.Chat);
         return true;

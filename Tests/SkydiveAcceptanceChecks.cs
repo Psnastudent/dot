@@ -253,7 +253,8 @@ internal static class SkydiveAcceptanceChecks
                 """;
             engine.SimulateUtteranceAsync("open Notepad and click Save").GetAwaiter().GetResult();
             Check(execCount == 2 &&
-                  logs.Any(l => l.Text.Contains("Redirected by your voice: scroll down", StringComparison.Ordinal)) &&
+                  logs.Any(l => l.Text.Contains("Switching to your new command.", StringComparison.Ordinal)) &&
+                  engine.PlanStatus is { PausedCount: 1, Remaining: 1 } &&
                   logs.Any(l => l.Text.Contains("done:Scroll", StringComparison.Ordinal)) &&
                   !logs.Any(l => l.Text.Contains("done:ClickTarget", StringComparison.Ordinal)) &&
                   engine.Trace.Snapshot().Any(t => t.Step == "steer mid-task") &&
@@ -263,6 +264,7 @@ internal static class SkydiveAcceptanceChecks
             bool? modeEvent = null;
             engine.ConversationModeChanged += m => modeEvent = m;
             Check(engine.SetConversation(true, Dot.Assistant.ConversationLanguage.Auto), "enter conversation mode");
+            Check(engine.PlanStatus.PausedCount == 0, "conversation mode forgets unfinished command plans");
             engine.SimulateUtteranceAsync("command mode").GetAwaiter().GetResult();
             Check(!engine.ConversationMode && modeEvent == false, "hands-free 'command mode' exits Chat-only mode");
 
@@ -344,6 +346,44 @@ internal static class SkydiveAcceptanceChecks
                   !logs.Any(l => l.Text.Contains("didn't catch an action", StringComparison.OrdinalIgnoreCase)),
                 "standalone cancel outside pending state logs Cancelled cleanly without calling Ollama");
 
+            // Instant arithmetic calculation answers directly without touching Ollama
+            logs.Clear();
+            handler.NextContent = """{"reply":"unexpected"}""";
+            engine.SimulateUtteranceAsync("what is 3+7").GetAwaiter().GetResult();
+            Check(engine.State == SkydiveState.Idle &&
+                  logs.Any(l => l.Who == "Skydive" && l.Text == "3+7 = 10"),
+                "quick local arithmetic answers immediately without calling Ollama");
+
+            // CleanComposedPlainText + end-to-end ComposeAndType execution using LocalAi (StubModel)
+            Check(SkydiveOrchestrator.CleanComposedPlainText(
+                "<think>drafting</think>\n```markdown\nHere is an answer:\n\n### Human Values\n**Human values** promote kindness and integrity.\n```") ==
+                "Human Values\nHuman values promote kindness and integrity.",
+                "CleanComposedPlainText strips reasoning tags, code fences, preambles, and markdown");
+
+            string? composedTyped = null;
+            int stepCalls = 0;
+            engine.ReadForeground = () => 1001;
+            engine.StepActionOverride = (act, _) =>
+            {
+                stepCalls++;
+                return Task.FromResult($"{act.Intent}:{act.Target}:{act.Text}");
+            };
+            logs.Clear();
+            engine.SimulateUtteranceAsync("open notepad and type answer for human values").GetAwaiter().GetResult();
+            Check(stepCalls == 2 &&
+                  logs.Any(l => l.Who == "Skydive" && l.Text.Contains("ComposeAndType:answer:human values", StringComparison.Ordinal)),
+                "open notepad and type answer for human values plans OpenApp then ComposeAndType");
+
+            engine.StepActionOverride = null;
+            engine.TestTextInsertOverride = (txt, _, _) => { composedTyped = txt; return "Typed and verified."; };
+            handler.NextContent = "Here is a short answer:\n\n**Human values** are core principles such as honesty, empathy, and respect.";
+            logs.Clear();
+            engine.SimulateUtteranceAsync("type answer for human values").GetAwaiter().GetResult();
+            Check(composedTyped == "Human values are core principles such as honesty, empathy, and respect." &&
+                  logs.Any(l => l.Who == "Skydive" && l.Text == "Typed and verified."),
+                "ComposeAndType drafts locally via Ollama and passes clean plain text to insertion");
+
+            engine.TestTextInsertOverride = null;
             engine.LaunchChromeProfileOverride = null;
             engine.ReadPointer = null;
             engine.ReadForeground = null;

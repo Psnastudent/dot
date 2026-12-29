@@ -122,5 +122,39 @@ internal static class WhatsAppTargetChecks
             Check(denied, "changed bilingual payload or destination cannot inherit approval");
         }
         Console.WriteLine("PASS synthetic WhatsApp Tamil labels, display and chat identity, exact draft and approval");
+
+        // WhatsApp Web (Chrome) UIA patterns: spaced contact titles, Type to <Name>, Heading headers, nested card rows
+        var webRecipient = new WhatsAppRecipient("VidhyaDharanesh", "");
+        var webSearch = Item("Search input textbox", "Edit", 35, 92);
+        var webOuterCard = Item("Vidhya Dharanesh\nToday", "Group", 34, 208, 220);
+        var webInnerRow = Item("Vidhya Dharanesh\nToday", "ListItem", 36, 210, 216);
+        var webHeader = Item("Vidhya Dharanesh\nclick here for contact info", "Heading", 430, 95);
+        var webComposer = Item("Type to VidhyaDharanesh", "Edit", 430, 730, 440);
+        var webPage = Page(webSearch, webOuterCard, webInnerRow, webHeader, webComposer, send);
+
+        Check(WhatsAppBridge.SearchBox(webPage) == webSearch, "WhatsApp Web search input textbox matched");
+        Check(WhatsAppBridge.FindChatRows(webPage, webRecipient).Count == 1,
+            "WhatsApp Web nested outer/inner chat row deduplicates and matches spaced name");
+        Check(WhatsAppBridge.VerifiedComposer(webPage, webRecipient) == webComposer,
+            "WhatsApp Web 'Type to <Name>' composer verifies recipient");
+        Check(WhatsAppBridge.VerifiedComposer(
+            Page(webSearch, webHeader with { Role = "Header" }, webComposer), webRecipient) == webComposer,
+            "WhatsApp Web Header role verifies recipient");
+        Check(WhatsAppBridge.SameConversation(webPage,
+            Page(webSearch, webOuterCard, webInnerRow, webHeader, webComposer, send),
+            webRecipient),
+            "WhatsApp Web conversation stays verified across identical WebView snapshots");
+        Check(!WhatsAppBridge.SameConversation(webPage,
+            Page(webSearch, webHeader with { Role = "Text", Label = "Vidhya Dharanesh" }, webComposer),
+            webRecipient),
+            "WhatsApp Web rejects mutated header Role or Label between checks");
+        Check(!WhatsAppBridge.SameConversation(webPage,
+            Page(webSearch, header with { Label = "VidhyaOther" }, box with { Label = "Type to VidhyaOther" }),
+            webRecipient),
+            "WhatsApp Web rejects switched contact despite similar prefix");
+        Check(WhatsAppBridge.FindChatRows(Page(row with { Label = "Sam Work" }), name).Count == 0,
+            "prefix-only different name still rejected");
+
+        Console.WriteLine("PASS synthetic WhatsApp Web Chrome UIA search, dedup rows, header and composer checks");
     }
 }

@@ -65,6 +65,10 @@ internal static class SkydiveParser
             return new SkydiveAction(SkydiveIntent.TypeText, Text: rawPrefixStripped.Length > 0 ? rawPrefixStripped : rawTrimmed);
         }
 
+        // AI compose-and-type ("type answer for human values", "write a leave letter", "write an essay about AI")
+        if (TryParseComposeAndType(rawPrefixStripped, out var composeAction))
+            return composeAction;
+
         // Preserve literal text verbatim (case, punctuation, emojis, URLs, internal whitespace) for typing commands.
         var rawTypeDirect = Regex.Match(rawPrefixStripped, @"^(?:(?:type|dictate|write)(?:\s+pannu)?|ezhuthu)\s+(?<text>.+)$", Opt);
         if (rawTypeDirect.Success && !IsEmailOrMessageLead(rawTypeDirect.Groups["text"].Value))
@@ -263,6 +267,10 @@ internal static class SkydiveParser
                 return new SkydiveAction(SkydiveIntent.WhatsAppOpen);
             return new SkydiveAction(SkydiveIntent.OpenApp, Target: target);
         }
+
+        // Instant local math, time & date answers without waking Ollama
+        if (TryParseQuickLocalAnswer(clean, lower, out var quickAnswer))
+            return quickAnswer;
 
         return null;
     }
@@ -520,6 +528,24 @@ internal static class SkydiveParser
                 Body: p3.Groups["body"].Value.Trim(),
                 RequiresConfirmation: true);
             return true;
+        }
+
+        // Pattern C2: "send <message> message to <recipient>" / "send message to <recipient> saying <body>"
+        var sendMsgTo = Regex.Match(clean,
+            @"^send\s+(?:(?:a|the)\s+)?(?:message|msg)\s+to\s+(?<to>.+?)\s+(?:saying|that|:)\s+(?<body>.+)$|^send\s+(?<body>.+?)\s+(?:message|msg)\s+to\s+(?<to>.+?)[.!?]?$",
+            Opt);
+        if (sendMsgTo.Success)
+        {
+            string to = sendMsgTo.Groups["to"].Value.Trim();
+            string body = sendMsgTo.Groups["body"].Value.Trim();
+            if (to.Length > 0 && body.Length > 0 && !IsNonContactNoun(to))
+            {
+                action = new SkydiveAction(SkydiveIntent.WhatsAppSend,
+                    Recipient: to,
+                    Body: body,
+                    RequiresConfirmation: true);
+                return true;
+            }
         }
 
         // Without a clear separator, the rest can be a full name.
@@ -937,5 +963,136 @@ internal static class SkydiveParser
             return true;
         }
         return false;
+    }
+
+    private static bool TryParseComposeAndType(string strippedRaw, out SkydiveAction? action)
+    {
+        action = null;
+        if (string.IsNullOrWhiteSpace(strippedRaw) || IsEmailOrMessageLead(strippedRaw)) return false;
+        string clean = strippedRaw.Trim().TrimEnd('.', '!', '?').Trim();
+
+        var m = Regex.Match(clean,
+            @"^(?:type|write|draft|compose)\s+(?:(?:an?|the|some|short|brief|good)\s+)?(?<kind>answer|definition|explanation|summary|notes?|essay|paragraph|leave\s+letter|resignation\s+letter|cover\s+letter|letter|poem|speech|story)\s+(?:for|about|on|to|regarding)\s+(?<topic>.+)$",
+            Opt);
+        if (m.Success)
+        {
+            string kind = m.Groups["kind"].Value.Trim().ToLowerInvariant();
+            string topic = m.Groups["topic"].Value.Trim();
+            if (topic.Length > 0)
+            {
+                action = new SkydiveAction(SkydiveIntent.ComposeAndType, Target: kind, Text: topic);
+                return true;
+            }
+        }
+
+        var leaveMatch = Regex.Match(clean,
+            @"^(?:(?:type|write)\s+(?:a|an)\s+|(?:draft|compose)\s+(?:(?:a|an)\s+)?)(?<kind>leave\s+letter|resignation\s+letter|cover\s+letter)(?:\s+(?<topic>.+))?$",
+            Opt);
+        if (leaveMatch.Success)
+        {
+            string kind = leaveMatch.Groups["kind"].Value.Trim().ToLowerInvariant();
+            string topic = leaveMatch.Groups["topic"].Value.Trim();
+            action = new SkydiveAction(SkydiveIntent.ComposeAndType, Target: kind, Text: topic.Length > 0 ? topic : kind);
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool TryParseQuickLocalAnswer(string clean, string lower, out SkydiveAction? action)
+    {
+        action = null;
+        if (lower is "what time is it" or "what's the time" or "current time" or "time now" or "tell me the time")
+        {
+            action = new SkydiveAction(SkydiveIntent.ChatAnswer, Text: DateTime.Now.ToString("h:mm tt (dddd, d MMM yyyy)"));
+            return true;
+        }
+        if (lower is "what is today's date" or "what is the date" or "today's date" or "what day is it")
+        {
+            action = new SkydiveAction(SkydiveIntent.ChatAnswer, Text: DateTime.Now.ToString("dddd, d MMMM yyyy"));
+            return true;
+        }
+
+        string expr = Regex.Replace(lower,
+            @"^(?:(?:what(?:'s|\s+is)|calculate|compute|evaluate|solve|find|how\s+much\s+is)\s+)", "", Opt).Trim();
+        expr = Regex.Replace(expr, @"\b(?:plus|added\s+to)\b", "+", Opt);
+        expr = Regex.Replace(expr, @"\b(?:minus|subtracted\s+by)\b", "-", Opt);
+        expr = Regex.Replace(expr, @"\b(?:multiplied\s+by|times|into)\b", "*", Opt);
+        expr = Regex.Replace(expr, @"\b(?:divided\s+by|over)\b", "/", Opt);
+        expr = expr.Replace("×", "*", StringComparison.Ordinal).Replace("÷", "/", StringComparison.Ordinal);
+
+        if (!Regex.IsMatch(expr, @"[\+\-\*/%]", Opt) || !Regex.IsMatch(expr, @"^[\d\.\s\+\-\*/%\(\)]+$"))
+            return false;
+
+        int pos = 0;
+        if (!TryEvalExpression(expr, ref pos, out double result) || pos != expr.Length || !double.IsFinite(result))
+            return false;
+
+        string formatted = Math.Abs(result - Math.Round(result)) < 1e-9
+            ? Math.Round(result).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : result.ToString("G10", System.Globalization.CultureInfo.InvariantCulture);
+        action = new SkydiveAction(SkydiveIntent.ChatAnswer, Text: $"{Regex.Replace(expr, @"\s+", " ").Trim()} = {formatted}");
+        return true;
+    }
+
+    private static bool TryEvalExpression(string s, ref int pos, out double value)
+    {
+        if (!TryEvalTerm(s, ref pos, out value)) return false;
+        while (true)
+        {
+            SkipWs(s, ref pos);
+            if (pos >= s.Length) return true;
+            char op = s[pos];
+            if (op is not ('+' or '-')) return true;
+            pos++;
+            if (!TryEvalTerm(s, ref pos, out double rhs)) return false;
+            value = op == '+' ? value + rhs : value - rhs;
+        }
+    }
+
+    private static bool TryEvalTerm(string s, ref int pos, out double value)
+    {
+        if (!TryEvalFactor(s, ref pos, out value)) return false;
+        while (true)
+        {
+            SkipWs(s, ref pos);
+            if (pos >= s.Length) return true;
+            char op = s[pos];
+            if (op is not ('*' or '/' or '%')) return true;
+            pos++;
+            if (!TryEvalFactor(s, ref pos, out double rhs)) return false;
+            if (op is '/' or '%' && Math.Abs(rhs) < 1e-12) return false;
+            value = op == '*' ? value * rhs : op == '/' ? value / rhs : value % rhs;
+        }
+    }
+
+    private static bool TryEvalFactor(string s, ref int pos, out double value)
+    {
+        value = 0;
+        SkipWs(s, ref pos);
+        if (pos >= s.Length) return false;
+        if (s[pos] == '+') { pos++; return TryEvalFactor(s, ref pos, out value); }
+        if (s[pos] == '-') { pos++; bool ok = TryEvalFactor(s, ref pos, out double inner); value = -inner; return ok; }
+        if (s[pos] == '(')
+        {
+            pos++;
+            if (!TryEvalExpression(s, ref pos, out value)) return false;
+            SkipWs(s, ref pos);
+            if (pos >= s.Length || s[pos] != ')') return false;
+            pos++;
+            return true;
+        }
+        int start = pos;
+        while (pos < s.Length && (char.IsAsciiDigit(s[pos]) || s[pos] == '.')) pos++;
+        if (pos == start) return false;
+        if (!double.TryParse(s[start..pos], System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out value)) return false;
+        SkipWs(s, ref pos);
+        return true;
+    }
+
+    private static void SkipWs(string s, ref int pos)
+    {
+        while (pos < s.Length && char.IsWhiteSpace(s[pos])) pos++;
     }
 }

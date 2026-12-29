@@ -128,14 +128,20 @@ public partial class SkydiveView : UserControl, IDisposable
             initializing = false;
             prefs.Skydive.ConversationMode = enabled;
             savePrefs();
-            UpdateCommandHint();
+            RefreshPlanControls();
             RefreshModelStatus();
         });
 
         hud = new SkydiveHud(
             onMic: () => OnUi(() => orchestrator.ToggleVoiceSession()),
             onStop: () => OnUi(() => orchestrator.StopAll()),
-            onOpenPanel: () => OnUi(openSkydiveTab));
+            onOpenPanel: () => OnUi(openSkydiveTab),
+            onPausePlan: PauseActivePlan);
+        hud.HudPausedPlansButton.Click += (_, _) =>
+        {
+            if (!disposed && decision == null && OptionsPane.IsVisible) ShowOptions(false);
+        };
+        orchestrator.PlanChanged += () => OnUi(RefreshPlanControls);
         hud.IsVisibleChanged += (_, _) =>
         {
             if (!disposed && !hud.IsVisible && !IsVisible && orchestrator.IsBusy)
@@ -151,18 +157,8 @@ public partial class SkydiveView : UserControl, IDisposable
             if (currentPage == Workspace.Drawing && state != SkydiveState.Idle) DrawingHint.Text = msg;
             StatusLine.Text = msg == "Stopped." && state == SkydiveState.Idle ? "Stopped. Start a new turn when ready." : msg;
             TestMicButton.IsEnabled = prefs.VoiceEnabled && state == SkydiveState.Idle;
-            MicButton.Content = state switch
-            {
-                SkydiveState.Listening => "Listening… (Stop)",
-                SkydiveState.Dictating => "Dictating… (Stop)",
-                SkydiveState.Transcribing => "Understanding… (Stop)",
-                SkydiveState.Thinking => "Thinking… (Stop)",
-                SkydiveState.Acting => "Working… (Stop)",
-                SkydiveState.Speaking => "Speaking… (Stop)",
-                SkydiveState.Confirming => "Confirm… (Stop)",
-                _ => "Talk (Ctrl+Alt+V)"
-            };
             hud?.UpdateStatus(state, msg);
+            RefreshPlanControls();
         });
 
         orchestrator.MicLevelChanged += level => OnUi(() =>
@@ -220,6 +216,7 @@ public partial class SkydiveView : UserControl, IDisposable
                 }
             }
             PendingCard.Visibility = action != null ? Visibility.Visible : Visibility.Collapsed;
+            RefreshPlanControls();
             if (action != null)
             {
                 ShowOptions(false);
@@ -247,7 +244,7 @@ public partial class SkydiveView : UserControl, IDisposable
         orchestrator.SetConversation(prefs.Skydive.ConversationMode, initialLang);
 
         initializing = false;
-        UpdateCommandHint();
+        RefreshPlanControls();
         RefreshVoiceGate();
         RefreshModelStatus();
         RefreshContacts();
@@ -304,15 +301,20 @@ public partial class SkydiveView : UserControl, IDisposable
             ? (question, ct) => Dispatcher.CheckAccess() ? AskWindowAsync(question, session, ct)
                 : Dispatcher.InvokeAsync(() => AskWindowAsync(question, session, ct)).Task.Unwrap()
             : null;
-        UpdateCommandHint();
+        RefreshPlanControls();
     }
 
-    private void UpdateCommandHint()
+    private void UpdateCommandHint(bool running)
     {
         if (CommandHint == null) return;
         bool chat = orchestrator?.ConversationMode == true;
         VisionBar.Visibility = chat ? Visibility.Collapsed : Visibility.Visible;
-        RunCommandButton.Content = chat || IsScreenWatching ? "Ask" : "Run";
+        RunCommandButton.Content = running ? "Interrupt" : chat || IsScreenWatching ? "Ask" : "Run";
+        if (running)
+        {
+            CommandHint.Text = "New command after this step…";
+            return;
+        }
         if (chat) CommandHint.Text = "Chat only (PC actions paused) · say “command mode” to control apps";
         if (chat) return;
         CommandHint.Text = watch?.IsWatching == true ? "Ask about the active window…"
@@ -348,7 +350,7 @@ public partial class SkydiveView : UserControl, IDisposable
         prefs.Skydive.ConversationLanguageName = lang.ToString();
         savePrefs();
         ConversationLanguagePicker.Visibility = wantChat ? Visibility.Visible : Visibility.Collapsed;
-        UpdateCommandHint();
+        RefreshPlanControls();
         StatusLine.Text = wantChat
             ? "Talk naturally. Desktop actions are paused."
             : "Try Test voice to see what I hear. No commands will run.";
@@ -522,6 +524,7 @@ public partial class SkydiveView : UserControl, IDisposable
         {
             if (!disposed) StatusLine.Text = ex.Message;
         }
+        finally { RefreshPlanControls(); }
     }
 
     private async void ApprovePendingClicked(object sender, RoutedEventArgs e)

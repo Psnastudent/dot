@@ -104,6 +104,7 @@ internal static class ActionPolicy
     internal static bool UsesDesktopInput(SkydiveAction action) => action.Intent switch
     {
         SkydiveIntent.TypeText => true,
+        SkydiveIntent.ComposeAndType => true,
         SkydiveIntent.ClickTarget => true,
         SkydiveIntent.Scroll => true,
         SkydiveIntent.OpenApp => true,
@@ -127,6 +128,7 @@ internal static class ActionPolicy
     internal static bool RequiresSafeForegroundWindow(SkydiveAction action) => action.Intent switch
     {
         SkydiveIntent.TypeText => true,
+        SkydiveIntent.ComposeAndType => true,
         SkydiveIntent.ClickTarget => true,
         SkydiveIntent.Scroll => true,
         SkydiveIntent.BrowserControl => true,

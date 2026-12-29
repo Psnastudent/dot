@@ -77,7 +77,7 @@ internal static class AppCatalog
                             {
                                 string? name = item.GetType().InvokeMember("Name", BindingFlags.GetProperty, null, item, null) as string;
                                 string? path = item.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, item, null) as string;
-                                if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(path))
+                                if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(path) && !IsDocumentationShortcut(name, path))
                                     Add(name, @"shell:AppsFolder\" + path, true);
                             }
                         }
@@ -98,7 +98,8 @@ internal static class AppCatalog
                     foreach (var file in Directory.EnumerateFiles(folder, "*.lnk", SearchOption.AllDirectories))
                     {
                         string name = Path.GetFileNameWithoutExtension(file);
-                        if (!name.Contains("Uninstall", StringComparison.OrdinalIgnoreCase))
+                        if (!name.Contains("Uninstall", StringComparison.OrdinalIgnoreCase) &&
+                            !IsDocumentationShortcut(name, file))
                             Add(name, file);
                     }
                 }
@@ -142,12 +143,16 @@ internal static class AppCatalog
         string aliased = NormalizeAppAlias(query);
         if (aliased.Length == 0) return null;
 
-        AppEntry? Unique(Func<AppEntry, bool> matches) => entries.Where(matches).Take(2).ToArray() switch
+        AppEntry? Unique(Func<AppEntry, bool> matches)
         {
-            [] => null,
-            [var single] => single,
-            _ => throw new InvalidOperationException($"Several apps match “{aliased}”. Say the full app name.")
-        };
+            var found = entries.Where(matches).Take(4).ToArray();
+            return found.Length switch
+            {
+                0 => null,
+                1 => found[0],
+                _ => throw new InvalidOperationException($"Several apps match “{aliased}” ({string.Join(", ", found.Take(3).Select(x => x.Name))}). Say the full app name.")
+            };
+        }
 
         string folded = UiInspector.CollapseDoubles(aliased.ToLowerInvariant());
         return Unique(e => e.Name.Equals(aliased, StringComparison.OrdinalIgnoreCase))
@@ -156,6 +161,15 @@ internal static class AppCatalog
                 && !HasCompoundTrailingClause(aliased[e.Name.Length..]))
             ?? Unique(e => UiInspector.CollapseDoubles(e.Name.ToLowerInvariant()) == folded)
             ?? Unique(e => aliased.Length >= 4 && SkydivePhonetics.ScoreNameMatch(e.Name, aliased) >= 85);
+    }
+
+    internal static bool IsDocumentationShortcut(string name, string path)
+    {
+        if (name.Contains("Release Notes", StringComparison.OrdinalIgnoreCase)) return true;
+        string lowerPath = path.ToLowerInvariant();
+        return lowerPath.EndsWith(".html", StringComparison.Ordinal) ||
+               lowerPath.EndsWith(".htm", StringComparison.Ordinal) ||
+               lowerPath.EndsWith(".txt", StringComparison.Ordinal);
     }
 
     private static bool HasCompoundTrailingClause(string tail)

@@ -10,7 +10,7 @@ using Dot.Skydive;
 
 namespace Dot;
 
-internal static class SkydiveUpgradeChecks
+internal static partial class SkydiveUpgradeChecks
 {
     static void Check(bool ok, string note)
     {
@@ -91,6 +91,7 @@ internal static class SkydiveUpgradeChecks
         Click(view.StopButton);
         WaitFor(() => plan.IsCompleted);
         Check(!plan.Result && !view.ProviderReview.IsVisible, "Stop cancels preview");
+        CheckPlanPanel(view, render);
         var packet = new ConversationReview("Claude", "fixture", "api.anthropic.com", "Test question", null);
         var review = engine.ReviewProvider!(packet, default);
         WaitFor(() => view.ProviderReview.IsVisible);
@@ -100,6 +101,7 @@ internal static class SkydiveUpgradeChecks
         Check(!review.Result, "changed sharing preview cancelled");
         var clean = engine.ReviewProvider!(packet, default);
         WaitFor(() => view.ProviderReview.IsVisible);
+        Check(!view.StepOnce.IsVisible, "step once is not available on outbound requests");
         Click(view.ApproveShare);
         WaitFor(() => clean.IsCompleted);
         Check(clean.Result, "original text with multiple lines can be approved offline");
