@@ -426,8 +426,12 @@ internal static class SkydiveVoiceUpgradeChecks
 
         Check(SkydivePlanner.ParseModelJson("""{"intent":"open_url","target":"github.com","provider":"Chrome"}""") is { Intent: SkydiveIntent.OpenUrl, Target: "https://github.com/", Provider: "Chrome" } &&
               SkydivePlanner.ParseModelJson("""{"intent":"browser_control","target":"open_result"}""") is { Intent: SkydiveIntent.BrowserControl, Target: "open_result", Amount: 1 } &&
-              SkydivePlanner.ParseModelJson("""{"intent":"window_control","target":"minimize","text":"Chrome"}""") is { Intent: SkydiveIntent.WindowControl, Target: "minimize", Text: "Chrome" },
-            "Stage 2 planner allowlist accepts validated browser, URL, and window controls");
+              SkydivePlanner.ParseModelJson("""{"intent":"window_control","target":"minimize","text":"Chrome"}""") is { Intent: SkydiveIntent.WindowControl, Target: "minimize", Text: "Chrome" } &&
+              SkydivePlanner.ParseModelJson("""{"intent":"paint_draw","target":"house","provider":"Paint"}""") is { Intent: SkydiveIntent.PaintDraw, Target: "house", Provider: "Paint" } &&
+              SkydiveParser.Parse("cancel pannu", false, false) is { Intent: SkydiveIntent.Cancel } &&
+              SkydiveParser.Parse("vendam", false, false) is { Intent: SkydiveIntent.Cancel } &&
+              SkydiveParser.Parse("veedu varai", false, false) is { Intent: SkydiveIntent.PaintDraw, Target: "house" },
+            "Stage 2 planner allowlist accepts validated browser, URL, window, and paint_draw controls alongside Tanglish cancel/draw");
 
         Console.WriteLine("PASS Skydive Tamil slang, phonetic matching, VAD speech normalization, and model options");
     }

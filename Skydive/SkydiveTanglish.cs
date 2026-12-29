@@ -49,6 +49,11 @@ internal static class SkydiveTanglish
                 return true;
             }
         }
+        else if (Regex.IsMatch(lower, @"^(?:vendam|vena|venam|cancel\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.Cancel);
+            return true;
+        }
 
         if (lower is "niruthu" or "pothum" or "podhum" or "stop pannu" or "amaidhi" or "summa iru")
         {
@@ -326,6 +331,16 @@ internal static class SkydiveTanglish
                     Provider: eng == "chrome" ? "Chrome" : "");
                 return true;
             }
+        }
+
+        var drawTanglish = Regex.Match(clean,
+            @"^(?<shape>house|veedu|வீடு|வீட்டை|star|natchathiram|நட்சத்திரம்|circle|vattam|வட்டம்|square|sathuram|சதுரம்|rectangle|sevvagam|செவ்வகம்|triangle|mukkonam|முக்கோணம்|heart|smiley|tree|maram|மரம்|sun|suriyan|சூரியன்)(?:\s+onnum)?\s+(?:varai|varayum|varayu|varainthu\s+kodu|draw\s+pannu|podu|வரை|வரையவும்)$",
+            Opt);
+        if (drawTanglish.Success)
+        {
+            var (subject, color) = PaintDrawer.ParseSubjectAndColor(drawTanglish.Groups["shape"].Value);
+            action = new SkydiveAction(SkydiveIntent.PaintDraw, Target: subject, Text: color);
+            return true;
         }
 
         // Close & Switch & Open app SOV/VSO

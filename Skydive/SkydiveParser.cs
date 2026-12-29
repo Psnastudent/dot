@@ -45,6 +45,11 @@ internal static class SkydiveParser
             if (Regex.IsMatch(lower, @"^(?:(?:no|nope|nah)[, ]+)?(?:no|nope|nah|cancel|don't send|do not send|never mind|abort|stop it)$", Opt))
                 return new SkydiveAction(SkydiveIntent.Cancel);
         }
+        else if (!inDictationMode &&
+                 Regex.IsMatch(lower, @"^(?:cancel(?:\s+(?:it|that|this|the\s+(?:action|request|command|task)))?|never\s*mind|abort|don't\s+do\s+it|do\s+not\s+do\s+it|forget\s+it|stop\s+it)(?:\s+please)?$", Opt))
+        {
+            return new SkydiveAction(SkydiveIntent.Cancel);
+        }
 
         if (Regex.IsMatch(lower, @"^(?:stop|exit|end|quit|turn off)\s+(?:dictation|voice typing)(?:\s+mode)?$", Opt))
             return new SkydiveAction(SkydiveIntent.StopDictation);
@@ -129,6 +134,10 @@ internal static class SkydiveParser
         // Visual screen numbering, overlays (arrows/circles/boxes), and UIA text read
         if (TryParseScreenAnnotate(clean, lower, out var overlayAction))
             return overlayAction;
+
+        // Paint / external canvas drawing ("draw a house", "draw a star in paint")
+        if (TryParsePaintDraw(clean, lower, out var drawAction))
+            return drawAction;
 
         // Key / shortcut actions
         if (TryParseKeyAction(lower, out var keyAction))
@@ -309,7 +318,7 @@ internal static class SkydiveParser
             .ToList();
 
         var clauses = new List<string>(rough.Count + 2);
-        const string verbLead = @"^(?:open|launch|start|close|quit|exit|switch|go\s+to|focus|click|double\s+click|right\s+click|tap|press|type|write|dictate|scroll|play|pause|resume|next|previous|prev|skip|mute|volume|save|copy|paste|cut|undo|select\s+all|enter|tab|escape|backspace|login|log\s+in|sign\s+in|search|google|find|visit|minimize|maximize|refresh|reload|back|forward)\b";
+        const string verbLead = @"^(?:open|launch|start|close|quit|exit|switch|go\s+to|focus|click|double\s+click|right\s+click|tap|press|type|write|dictate|draw|sketch|paint|scroll|play|pause|resume|next|previous|prev|skip|mute|volume|save|copy|paste|cut|undo|select\s+all|enter|tab|escape|backspace|login|log\s+in|sign\s+in|search|google|find|visit|minimize|maximize|refresh|reload|back|forward)\b";
         foreach (string part in rough)
         {
             var segments = new List<string> { part };
@@ -866,6 +875,22 @@ internal static class SkydiveParser
             return true;
         }
         return false;
+    }
+
+    private static bool TryParsePaintDraw(string clean, string lower, out SkydiveAction? action)
+    {
+        action = null;
+        var m = Regex.Match(clean,
+            @"^(?:draw|sketch|paint)\s+(?:(?:me|us)\s+)?(?:(?:a|an|the)\s+)?(?<item>.+?)(?<inpaint>\s+(?:in|on)\s+(?:ms\s+|microsoft\s+)?paint(?:\s+canvas)?)?[.!?]?$",
+            Opt);
+        if (!m.Success) return false;
+        string item = Regex.Replace(m.Groups["item"].Value.Trim(), @"\s+(?:on\s+(?:the\s+)?canvas)$", "", Opt).Trim();
+        var (subject, color) = PaintDrawer.ParseSubjectAndColor(item);
+        if (subject.Length == 0 || (!PaintDrawer.IsKnownShape(subject) && !m.Groups["inpaint"].Success))
+            return false;
+        string explicitApp = m.Groups["inpaint"].Success ? "Paint" : "";
+        action = new SkydiveAction(SkydiveIntent.PaintDraw, Target: subject, Text: color, Provider: explicitApp);
+        return true;
     }
 
     private static bool TryParseFileAction(string clean, string lower, out SkydiveAction? action)

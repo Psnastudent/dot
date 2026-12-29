@@ -852,7 +852,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             ct.ThrowIfCancellationRequested();
             if (WorkspaceRequested != null && watchAtInput == null && expectedChoice == null &&
                 PendingAction == null && !dictationMode && RouteWorkspace(utterance, session.Chat == null) is { } page &&
-                page != Workspace.Voice)
+                page != Workspace.Voice && !ShouldKeepDrawingInExternalPaint(utterance, session.Chat == null))
             {
                 CancelSafe(loopCts);
                 WorkspaceRequested.Invoke(page, utterance);
@@ -982,7 +982,18 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
 
             if (action.Intent == SkydiveIntent.Cancel)
             {
+                bool hadPending = PendingAction != null;
+                activeClarification = null;
+                sessionContext.ClearClarificationState();
+                dictationMode = false;
+                _ = overlay.Dispatcher.BeginInvoke(() => overlay.ClearHighlight());
                 CancelPending();
+                if (!hadPending)
+                {
+                    audit("Skydive cancelled current request");
+                    LogEntry?.Invoke("Skydive", "Cancelled.");
+                    SetState(SkydiveState.Idle, "Cancelled.");
+                }
                 if (speakReply)
                     await SpeakInternalAsync("Cancelled.", ct).ConfigureAwait(false);
                 return;
@@ -1526,7 +1537,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     sessionContext.SetActiveApplication(action.Target);
                     if (ReadForeground == null)
                     {
-                        var appeared = await VisualSettler.WaitForWindowAsync(action.Target, TimeSpan.FromMilliseconds(1500), ct).ConfigureAwait(false);
+                        var appeared = await VisualSettler.WaitForWindowAsync(action.Target, TimeSpan.FromMilliseconds(3500), ct).ConfigureAwait(false);
                         TryFocusLaunchedSafely(action.Target, appeared);
                     }
                     else
@@ -1643,6 +1654,22 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     default:
                         throw new InvalidOperationException("Unsupported browser command.");
                 }
+            }
+
+            case SkydiveIntent.PaintDraw:
+            {
+                EnsureDesktopControl();
+                if (ReadForeground == null && AppCatalog.FindMatchingWindows("Paint").Count == 0 &&
+                    action.Provider.Equals("Paint", StringComparison.OrdinalIgnoreCase))
+                {
+                    AppCatalog.Launch("Paint");
+                    var appeared = await VisualSettler.WaitForWindowAsync("Paint", TimeSpan.FromMilliseconds(3500), ct).ConfigureAwait(false);
+                    TryFocusLaunchedSafely("Paint", appeared);
+                }
+                string drawResult = await PaintDrawer.DrawInPaintAsync(action.Target, action.Text, stepAsidePanel, ct).ConfigureAwait(false);
+                sessionContext.SetActiveApplication("Paint");
+                audit("Skydive drew in Paint");
+                return drawResult;
             }
 
             case SkydiveIntent.FileAction:
@@ -2008,11 +2035,21 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             }
             if (step.Intent == SkydiveIntent.Cancel)
             {
+                bool hadPending = PendingAction != null;
+                activeClarification = null;
+                sessionContext.ClearClarificationState();
+                dictationMode = false;
+                _ = overlay.Dispatcher.BeginInvoke(() => overlay.ClearHighlight());
                 CancelPending();
+                if (!hadPending)
+                {
+                    LogEntry?.Invoke("Skydive", "Cancelled.");
+                    SetState(SkydiveState.Idle, "Cancelled.");
+                }
                 return;
             }
 
-            bool usesDesktop = step.Intent is SkydiveIntent.TypeText or SkydiveIntent.ClickTarget or SkydiveIntent.Scroll
+            bool usesDesktop = step.Intent is SkydiveIntent.TypeText or SkydiveIntent.ClickTarget or SkydiveIntent.Scroll or SkydiveIntent.PaintDraw
                 || (step.Intent == SkydiveIntent.KeyAction && !InputDriver.IsGlobalMediaKey(step.Target));
             if (i > 0 && usesDesktop)
             {
@@ -2141,11 +2178,14 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         if (step.Intent is SkydiveIntent.OpenApp or SkydiveIntent.SwitchWindow)
         {
             nint settled = InputDriver.ResolveTargetWindow();
-            if (settled == 0 && !string.IsNullOrWhiteSpace(step.Target))
+            if (settled == 0 || !AppCatalog.IsForegroundApp(settled, step.Target))
             {
-                var found = await VisualSettler.WaitForWindowAsync(step.Target, TimeSpan.FromMilliseconds(900), ct).ConfigureAwait(false);
+                var found = await VisualSettler.WaitForWindowAsync(step.Target, TimeSpan.FromMilliseconds(1200), ct).ConfigureAwait(false);
                 if (found.Count > 0)
+                {
                     TryFocusLaunchedSafely(step.Target, found);
+                    await Task.Delay(75, ct).ConfigureAwait(false);
+                }
                 settled = InputDriver.ResolveTargetWindow();
             }
             if (settled != 0)
@@ -2176,7 +2216,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             Trace.Record(DescribeStep(step), actionMs, actionReply, fg != 0 ? Dot.Capture.ScreenPicker.DescribeDisplay(fg) : "");
             return fg;
         }
-        bool verifyDesktop = step.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.TypeText or SkydiveIntent.Scroll
+        bool verifyDesktop = step.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.TypeText or SkydiveIntent.Scroll or SkydiveIntent.PaintDraw
             || (step.Intent == SkydiveIntent.KeyAction && !InputDriver.IsGlobalMediaKey(step.Target));
         if (verifyDesktop)
         {
@@ -2225,8 +2265,28 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         foreach (string c in s.PreviousChoices) yield return c;
         foreach (string label in lastSafeUiLabels) yield return label;
         foreach (var key in prefs.Skydive.Contacts.Keys) yield return key;
-        foreach (var app in new[] { "Chrome", "Spotify", "Notepad", "Calculator", "WhatsApp", "YouTube", "ChatGPT", "Claude", "Gemini", "Antigravity", "Settings" })
+        foreach (var app in new[] { "Chrome", "Spotify", "Notepad", "Calculator", "Paint", "WhatsApp", "YouTube", "ChatGPT", "Claude", "Gemini", "Antigravity", "Settings" })
             yield return app;
+    }
+
+    private bool ShouldKeepDrawingInExternalPaint(string utterance, bool commands)
+    {
+        if (!commands || string.IsNullOrWhiteSpace(utterance)) return false;
+        string lower = utterance.ToLowerInvariant();
+        if (lower.Contains("diagram") || lower.Contains("flowchart") || lower.Contains("flow chart") ||
+            lower.Contains("network") || lower.Contains("architecture") || lower.Contains("mind map") ||
+            lower.Contains("mindmap") || lower.Contains("workspace") || lower.Contains("வரைபடம்") ||
+            lower.Contains("->") || lower.Contains('→'))
+            return false;
+        var parsed = SkydiveParser.Parse(utterance, false, false);
+        if (parsed is { Intent: SkydiveIntent.PaintDraw, Provider: "Paint" })
+            return true;
+        if (parsed is not { Intent: SkydiveIntent.PaintDraw })
+            return false;
+        if (sessionContext.Snapshot().ActiveApplication.Equals("Paint", StringComparison.OrdinalIgnoreCase) &&
+            (ReadForeground != null || AppCatalog.FindMatchingWindows("Paint").Count > 0))
+            return true;
+        return ReadForeground == null && AppCatalog.IsForegroundApp(InputDriver.ResolveTargetWindow(), "Paint");
     }
 
     internal SkydiveAction ApplySessionContext(SkydiveAction action)
@@ -2258,7 +2318,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         var sw = Stopwatch.StartNew();
         bool captureVisual = ReadForeground == null &&
             ActionPolicy.RequiresSafeForegroundWindow(action) &&
-            action.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.BrowserControl or SkydiveIntent.Scroll;
+            action.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.BrowserControl or SkydiveIntent.Scroll or SkydiveIntent.PaintDraw;
 
         nint preHwnd = ActionPolicy.UsesDesktopInput(action) ? InputDriver.ResolveTargetWindow() : 0;
         ScreenSnapshot? preSnap = null;
@@ -2383,6 +2443,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         SkydiveIntent.WindowControl => $"window {step.Target}",
         SkydiveIntent.FileAction => $"files {step.Target}",
         SkydiveIntent.ScreenAnnotate => $"annotate {step.Target}",
+        SkydiveIntent.PaintDraw => $"draw {step.Target} in Paint",
         _ => step.Intent.ToString()
     };
 
@@ -2463,7 +2524,15 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         var preferred = candidates.FirstOrDefault(w =>
             w.Title.Contains("Who's using Chrome", StringComparison.OrdinalIgnoreCase) ||
             w.Title.Contains("Profile", StringComparison.OrdinalIgnoreCase)) ?? candidates[0];
-        try { AppCatalog.FocusWindowHandle(preferred.Handle); }
+        try
+        {
+            if (!AppCatalog.FocusWindowHandle(preferred.Handle))
+            {
+                Thread.Sleep(65);
+                if (AppCatalog.FocusWindowHandle(preferred.Handle))
+                    return;
+            }
+        }
         catch (InvalidOperationException) { /* deferred until safe interaction */ }
     }
 

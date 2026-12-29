@@ -26,6 +26,16 @@ internal static class DesktopApps
             return File.Exists(system) ? system : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Microsoft VS Code", "Code.exe");
         }
     }
+    public static string PaintPath
+    {
+        get
+        {
+            string sys = Path.Combine(Environment.SystemDirectory, "mspaint.exe");
+            if (File.Exists(sys)) return sys;
+            string alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "mspaint.exe");
+            return File.Exists(alias) ? alias : sys;
+        }
+    }
     public static string Office(string exe) => Path.Combine(Programs, "Microsoft Office", "root", "Office16", exe + ".exe");
     public static readonly string[] Windows = ["Word", "Excel", "PowerPoint", "VS Code", "VLC", "Task Manager", "Character Map"];
 

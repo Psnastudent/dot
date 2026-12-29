@@ -35,6 +35,7 @@ internal enum SkydiveIntent
     WindowControl,
     FileAction,
     ScreenAnnotate,
+    PaintDraw,
     ChatAnswer
 }
 

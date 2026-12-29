@@ -38,12 +38,15 @@ internal static class InputDriver
     private const uint KeyEventFExtendedKey = 0x0001;
     private const uint KeyEventFKeyUp = 0x0002;
     private const uint KeyEventFUnicode = 0x0004;
+    private const uint MouseEventFMove = 0x0001;
     private const uint MouseEventFLeftDown = 0x0002;
     private const uint MouseEventFLeftUp = 0x0004;
     private const uint MouseEventFRightDown = 0x0008;
     private const uint MouseEventFRightUp = 0x0010;
     private const uint MouseEventFWheel = 0x0800;
     private const uint MouseEventFHWheel = 0x1000;
+    private const uint MouseEventFVirtualDesk = 0x4000;
+    private const uint MouseEventFAbsolute = 0x8000;
     private const int SwMinimize = 6;
     private const int SwMaximize = 3;
     private const int SwRestore = 9;
@@ -501,6 +504,100 @@ internal static class InputDriver
         }
     }
 
+    internal static void DragStroke(nint expectedWindow, Rectangle safeClipBounds, IReadOnlyList<Point> points, CancellationToken ct = default)
+    {
+        if (points == null || points.Count < 2) return;
+        ct.ThrowIfCancellationRequested();
+        using var _ = new Dot.Capture.ScreenPicker.PhysicalPixels();
+        FocusAndVerifyExternalWindow(expectedWindow);
+        if (safeClipBounds.Width < 20 || safeClipBounds.Height < 20)
+            throw new InvalidOperationException("The drawing canvas area is too small.");
+        ScreenSafety.EnsureAllowed(safeClipBounds);
+
+        Point Clamp(Point p) => new(
+            Math.Clamp(p.X, safeClipBounds.Left, safeClipBounds.Right - 1),
+            Math.Clamp(p.Y, safeClipBounds.Top, safeClipBounds.Bottom - 1));
+
+        Point start = Clamp(points[0]);
+        SendMouseMoveAbsolute(start.X, start.Y);
+        Thread.Sleep(25);
+        if (!SameWindow(expectedWindow, GetForegroundWindow()))
+            throw new InvalidOperationException("The active window changed before drawing.");
+        if (IsPointOnDotWindow(start.X, start.Y))
+            throw new InvalidOperationException("Move or hide Dot's panel so it does not cover the canvas.");
+
+        var leftDownPacket = new[] { new InputPacket { Type = InputMouse, Data = new InputUnion { Mouse = new MouseInput { Flags = MouseEventFLeftDown } } } };
+        var leftUpPacket = new[] { new InputPacket { Type = InputMouse, Data = new InputUnion { Mouse = new MouseInput { Flags = MouseEventFLeftUp } } } };
+
+        bool buttonHeld = false;
+        try
+        {
+            if (SendInput(1, leftDownPacket, Marshal.SizeOf<InputPacket>()) != 1)
+                throw new InvalidOperationException("Windows blocked mouse drawing input.");
+            buttonHeld = true;
+            Thread.Sleep(15);
+
+            Point prev = start;
+            for (int i = 1; i < points.Count; i++)
+            {
+                Point next = Clamp(points[i]);
+                double dx = next.X - prev.X;
+                double dy = next.Y - prev.Y;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                int segSteps = Math.Max(1, (int)Math.Ceiling(dist / 16.0));
+                for (int s = 1; s <= segSteps; s++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!SameWindow(expectedWindow, GetForegroundWindow()))
+                        throw new InvalidOperationException("The active window changed. Drawing stopped.");
+                    int ix = prev.X + (int)Math.Round(dx * s / segSteps);
+                    int iy = prev.Y + (int)Math.Round(dy * s / segSteps);
+                    SendMouseMoveAbsolute(ix, iy);
+                    Thread.Sleep(2);
+                    if (GetCursorPos(out var curPt) && (Math.Abs(curPt.X - ix) > 48 || Math.Abs(curPt.Y - iy) > 48))
+                        throw new InvalidOperationException("Paused because your pointer moved (user takeover).");
+                }
+                prev = next;
+                Thread.Sleep(8);
+            }
+            Thread.Sleep(15);
+        }
+        finally
+        {
+            if (buttonHeld)
+                SendInput(1, leftUpPacket, Marshal.SizeOf<InputPacket>());
+        }
+        Thread.Sleep(18);
+    }
+
+    private static void SendMouseMoveAbsolute(int x, int y)
+    {
+        int vx = GetSystemMetrics(76 /* SM_XVIRTUALSCREEN */);
+        int vy = GetSystemMetrics(77 /* SM_YVIRTUALSCREEN */);
+        int vw = Math.Max(1, GetSystemMetrics(78 /* SM_CXVIRTUALSCREEN */));
+        int vh = Math.Max(1, GetSystemMetrics(79 /* SM_CYVIRTUALSCREEN */));
+        int ax = (int)Math.Round((x - vx) * 65535.0 / Math.Max(1, vw - 1));
+        int ay = (int)Math.Round((y - vy) * 65535.0 / Math.Max(1, vh - 1));
+        var move = new[]
+        {
+            new InputPacket
+            {
+                Type = InputMouse,
+                Data = new InputUnion
+                {
+                    Mouse = new MouseInput
+                    {
+                        Dx = Math.Clamp(ax, 0, 65535),
+                        Dy = Math.Clamp(ay, 0, 65535),
+                        Flags = MouseEventFMove | MouseEventFAbsolute | MouseEventFVirtualDesk
+                    }
+                }
+            }
+        };
+        if (SendInput(1, move, Marshal.SizeOf<InputPacket>()) != 1)
+            SetCursorPos(x, y);
+    }
+
     internal static void Scroll(int wheelDelta, CancellationToken ct = default)
     {
         ScrollAxis(MouseEventFWheel, wheelDelta, ct);
@@ -620,6 +717,7 @@ internal static class InputDriver
     private static extern uint SendInput(uint inputs, InputPacket[] packets, int size);
 
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);

@@ -38,7 +38,7 @@ internal static class Requests
         ["File Explorer"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
         ["Chrome"] = DesktopApps.ChromePath,
         ["Settings"] = "ms-settings:",
-        ["Paint"] = Path.Combine(Environment.SystemDirectory, "mspaint.exe"),
+        ["Paint"] = DesktopApps.PaintPath,
         ["Task Manager"] = Path.Combine(Environment.SystemDirectory, "Taskmgr.exe"),
         ["Word"] = DesktopApps.Office("WINWORD"),
         ["Excel"] = DesktopApps.Office("EXCEL"),

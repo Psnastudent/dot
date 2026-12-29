@@ -335,6 +335,15 @@ internal static class SkydiveAcceptanceChecks
                 "follow-up search inherits Chrome + selected profile context automatically while preserving confirmation");
             engine.SimulateUtteranceAsync("cancel").GetAwaiter().GetResult();
 
+            // Standalone cancel outside PendingAction never falls back to "I didn't catch an action"
+            handler.NextContent = """{"reply":"unexpected"}""";
+            logs.Clear();
+            engine.SimulateUtteranceAsync("cancel").GetAwaiter().GetResult();
+            Check(engine.State == SkydiveState.Idle &&
+                  logs.Any(l => l.Who == "Skydive" && l.Text == "Cancelled.") &&
+                  !logs.Any(l => l.Text.Contains("didn't catch an action", StringComparison.OrdinalIgnoreCase)),
+                "standalone cancel outside pending state logs Cancelled cleanly without calling Ollama");
+
             engine.LaunchChromeProfileOverride = null;
             engine.ReadPointer = null;
             engine.ReadForeground = null;

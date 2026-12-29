@@ -48,7 +48,11 @@ internal static class AppCatalog
             }
 
             foreach (var known in Requests.AppNames)
-                Add(known, Requests.AppPath(known));
+            {
+                string targetPath = Requests.AppPath(known);
+                if (targetPath.StartsWith("ms-", StringComparison.OrdinalIgnoreCase) || File.Exists(targetPath))
+                    Add(known, targetPath);
+            }
 
             // Add installed user-local tools that Dot's allowlist didn't include.
             string localPrograms = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
@@ -126,6 +130,8 @@ internal static class AppCatalog
             "whats app" or "whatsapp" or "what's app" or "whatsap" => "WhatsApp",
             "spotify" or "sportify" or "spot ify" or "spotifi" => "Spotify",
             "calc" or "calculator" => "Calculator",
+            "paint" or "ms paint" or "microsoft paint" or "mspaint" => "Paint",
+            "notepad" => "Notepad",
             "explorer" or "files" or "file explorer" or "this pc" => "File Explorer",
             _ => clean
         };
@@ -146,9 +152,18 @@ internal static class AppCatalog
         string folded = UiInspector.CollapseDoubles(aliased.ToLowerInvariant());
         return Unique(e => e.Name.Equals(aliased, StringComparison.OrdinalIgnoreCase))
             ?? Unique(e => e.Name.Contains(aliased, StringComparison.OrdinalIgnoreCase))
-            ?? Unique(e => e.Name.Length >= 4 && aliased.StartsWith(e.Name + " ", StringComparison.OrdinalIgnoreCase))
+            ?? Unique(e => e.Name.Length >= 4 && aliased.StartsWith(e.Name + " ", StringComparison.OrdinalIgnoreCase)
+                && !HasCompoundTrailingClause(aliased[e.Name.Length..]))
             ?? Unique(e => UiInspector.CollapseDoubles(e.Name.ToLowerInvariant()) == folded)
             ?? Unique(e => aliased.Length >= 4 && SkydivePhonetics.ScoreNameMatch(e.Name, aliased) >= 85);
+    }
+
+    private static bool HasCompoundTrailingClause(string tail)
+    {
+        string trimmed = tail.TrimStart();
+        return trimmed.StartsWith("and ", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("then ", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith(",", StringComparison.Ordinal);
     }
 
     internal static string? ResolveWebUrl(string input)
@@ -174,7 +189,11 @@ internal static class AppCatalog
         if (string.IsNullOrEmpty(q)) throw new InvalidOperationException("Say which app or website to open.");
 
         if (Requests.KnownTarget(q) is string known)
-            return Requests.Launch(known);
+        {
+            string reqPath = Requests.AppPath(known);
+            if (known.Equals("Settings", StringComparison.OrdinalIgnoreCase) || File.Exists(reqPath))
+                return Requests.Launch(known);
+        }
 
         var match = MatchEntry(q, DiscoverApps());
         if (match != null)

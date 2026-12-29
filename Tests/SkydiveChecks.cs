@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -326,11 +327,32 @@ internal static class SkydiveChecks
             Check(SkydiveParser.IsUnclearSpeech(fragment), $"retry unparsed voice fragment {fragment}");
         foreach (string question in new[] { "What is RAM?", "Why?", "Explain gravity", "hello", "How are you?", "can you explain neural networks" })
             Check(!SkydiveParser.IsUnclearSpeech(question), $"preserve short question or greeting {question}");
-        // Confirmation & cancellation gates
+        // Confirmation & cancellation gates (both pending and standalone)
         Check(SkydiveParser.Parse("yes send it", false, true)?.Intent == SkydiveIntent.Confirm, "confirm pending");
         Check(SkydiveParser.Parse("go ahead", false, true)?.Intent == SkydiveIntent.Confirm, "confirm phrase");
         Check(SkydiveParser.Parse("cancel", false, true)?.Intent == SkydiveIntent.Cancel, "cancel pending");
+        Check(SkydiveParser.Parse("cancel", false, false)?.Intent == SkydiveIntent.Cancel, "standalone cancel outside pending state");
+        Check(SkydiveParser.Parse("never mind", false, false)?.Intent == SkydiveIntent.Cancel &&
+              SkydiveParser.Parse("abort", false, false)?.Intent == SkydiveIntent.Cancel,
+            "standalone abort and never mind parse to Cancel");
+        Check(SkydiveParser.Parse("cancel", true, false) is { Intent: SkydiveIntent.TypeText, Text: "cancel" },
+            "dictation mode still types literal cancel");
         Check(SkydiveParser.Parse("stop", false, false)?.Intent == SkydiveIntent.Stop, "global stop");
+
+        // Paint launching & multi-step drawing checks
+        var paintHousePlan = SkydiveParser.TryParseMultiStep("open paint and draw a house", false, false);
+        Check(paintHousePlan is [{ Intent: SkydiveIntent.OpenApp, Target: "Paint" }, { Intent: SkydiveIntent.PaintDraw, Target: "house" }],
+            "open paint and draw a house splits cleanly into OpenApp(Paint) + PaintDraw(house)");
+        Check(SkydiveParser.Parse("draw a circle around Settings", false, false) is { Intent: SkydiveIntent.ScreenAnnotate, Target: "circle", Text: "Settings" } &&
+              SkydiveParser.Parse("draw a house in paint", false, false) is { Intent: SkydiveIntent.PaintDraw, Target: "house", Provider: "Paint" } &&
+              AppCatalog.MatchEntry("paint and draw a house", [new AppEntry("Paint", "shell:AppsFolder\\Microsoft.Paint_8wekyb3d8bbwe!App", true)]) == null &&
+              AppCatalog.MatchEntry("Paint", [new AppEntry("Paint", "shell:AppsFolder\\Microsoft.Paint_8wekyb3d8bbwe!App", true)]) != null,
+            "AppCatalog rejects compound phrase truncation and preserves Paint drawing vs overlay annotation");
+        var testCanvas = new System.Drawing.Rectangle(100, 100, 600, 400);
+        var houseStrokes = PaintDrawer.BuildCanvasStrokes("house", testCanvas);
+        Check(houseStrokes.Count >= 6 &&
+              houseStrokes.All(st => st.Length >= 2 && st.All(pt => testCanvas.Contains(pt))),
+            "PaintDrawer house geometry produces multiple bounded canvas strokes strictly within canvas bounds");
 
         // Dictation mode vs single typing
         Check(SkydiveParser.Parse("start dictation mode", false, false)?.Intent == SkydiveIntent.StartDictation, "start dictation");

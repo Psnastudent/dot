@@ -39,7 +39,7 @@ internal sealed class SkydivePlanner
         string contextLine = string.IsNullOrWhiteSpace(sessionHint) ? "" : $"\nSafe session state: {sessionHint}";
         string system =
             "You are Skydive inside Dot on Windows. Convert the user's speech (English or Tamil slang / Tanglish like pannu=do, podu=play, niruthu=stop, moodu=close, thirappu=open, anuppu=send, paaru=look, kora=lower) into ONE JSON object only.\n" +
-            "Allowed intents: type_text, key_action, click_target, highlight_target, screen_annotate, scroll, open_app, open_url, close_app, switch_window, window_control, switch_profile, browser_control, file_action, play_spotify, media_play, media_pause, media_next, media_prev, media_stop, volume_up, volume_down, volume_mute, web_search, whatsapp_open, whatsapp_send, email_send, email_read, calendar_read, google_login, ask_ai, explain_screen, chat.\n" +
+            "Allowed intents: type_text, key_action, click_target, highlight_target, screen_annotate, paint_draw, scroll, open_app, open_url, close_app, switch_window, window_control, switch_profile, browser_control, file_action, play_spotify, media_play, media_pause, media_next, media_prev, media_stop, volume_up, volume_down, volume_mute, web_search, whatsapp_open, whatsapp_send, email_send, email_read, calendar_read, google_login, ask_ai, explain_screen, chat.\n" +
             "Use click_target ONLY if the user clearly asks to click/press a named control. Otherwise use chat or another matching intent.\n" +
             $"For a short multi-step request, optionally return {{\"steps\":[...]}} with at most {MaxSteps} objects.\n" +
             "Use exact user words for recipient/body/text; never invent recipients or extra body sentences.\n" +
@@ -165,6 +165,8 @@ internal sealed class SkydivePlanner
             "highlight_target" => new SkydiveAction(SkydiveIntent.HighlightTarget, Target: target.Length > 0 ? target : text),
             "screen_annotate" when target is "numbers" or "circle" or "arrow" or "box" or "clear" or "read_screen" =>
                 new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: target, Text: text),
+            "paint_draw" when target.Length > 0 || text.Length > 0 =>
+                new SkydiveAction(SkydiveIntent.PaintDraw, Target: target.Length > 0 ? target : text, Provider: provider),
             "scroll" => new SkydiveAction(SkydiveIntent.Scroll,
                 Target: target is "left" or "right" ? target : "",
                 Amount: text.Contains("up", StringComparison.OrdinalIgnoreCase) || target == "right" ? 360 : -360),
