@@ -274,6 +274,26 @@ internal static class VisualSettler
             return new(StepVerificationStatus.Settled, "screen settled cleanly");
         return new(StepVerificationStatus.Verified, "completed");
     }
+
+    internal static async Task<ScreenTarget?> WaitForControlAsync(
+        nint hwnd,
+        string query,
+        TimeSpan timeout,
+        CancellationToken ct)
+    {
+        if (hwnd == 0 || string.IsNullOrWhiteSpace(query)) return null;
+        long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var snap = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
+            if (snap.IsSensitive) return null;
+            var hit = UiInspector.FindActionTarget(snap, query) ?? UiInspector.FindTarget(snap, query);
+            if (hit != null) return hit;
+            if (Environment.TickCount64 >= deadline) return null;
+            await Task.Delay(140, ct).ConfigureAwait(false);
+        }
+    }
 }
 
 internal sealed record SkydiveTraceEntry(

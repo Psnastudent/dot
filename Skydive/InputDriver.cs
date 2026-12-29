@@ -15,6 +15,7 @@ internal static class InputDriver
     internal const ushort VkBack = 0x08;
     internal const ushort VkTab = 0x09;
     internal const ushort VkReturn = 0x0D;
+    internal const ushort VkShift = 0x10;
     internal const ushort VkControl = 0x11;
     internal const ushort VkMenu = 0x12; // Alt
     internal const ushort VkEscape = 0x1B;
@@ -42,6 +43,10 @@ internal static class InputDriver
     private const uint MouseEventFRightDown = 0x0008;
     private const uint MouseEventFRightUp = 0x0010;
     private const uint MouseEventFWheel = 0x0800;
+    private const uint MouseEventFHWheel = 0x1000;
+    private const int SwMinimize = 6;
+    private const int SwMaximize = 3;
+    private const int SwRestore = 9;
 
     private static nint lastExternalWindow;
 
@@ -498,6 +503,16 @@ internal static class InputDriver
 
     internal static void Scroll(int wheelDelta, CancellationToken ct = default)
     {
+        ScrollAxis(MouseEventFWheel, wheelDelta, ct);
+    }
+
+    internal static void ScrollHorizontal(int wheelDelta, CancellationToken ct = default)
+    {
+        ScrollAxis(MouseEventFHWheel, wheelDelta, ct);
+    }
+
+    private static void ScrollAxis(uint mouseFlag, int wheelDelta, CancellationToken ct)
+    {
         nint target = ResolveExternalTargetOrThrow();
         FocusAndVerifyExternalWindow(target);
 
@@ -506,13 +521,43 @@ internal static class InputDriver
             new InputPacket
             {
                 Type = InputMouse,
-                Data = new InputUnion { Mouse = new MouseInput { MouseData = unchecked((uint)wheelDelta), Flags = MouseEventFWheel } }
+                Data = new InputUnion { Mouse = new MouseInput { MouseData = unchecked((uint)wheelDelta), Flags = mouseFlag } }
             }
         };
         ct.ThrowIfCancellationRequested();
         if (!SameWindow(target, GetForegroundWindow()) ||
             SendInput(1, packet, Marshal.SizeOf<InputPacket>()) != 1)
             throw new InvalidOperationException("Windows blocked scrolling or focus moved. If targeting an admin window, scroll directly.");
+    }
+
+    internal static bool ApplyWindowCommand(nint hwnd, string mode)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd)) return false;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+        EnsureSafeTarget(hwnd);
+        return mode switch
+        {
+            "minimize" => ShowWindow(hwnd, SwMinimize),
+            "maximize" => ShowWindow(hwnd, SwMaximize),
+            "restore" => ShowWindow(hwnd, SwRestore),
+            "snap_left" or "snap_right" => SnapToWorkAreaHalf(hwnd, left: mode == "snap_left"),
+            _ => false
+        };
+    }
+
+    private static bool SnapToWorkAreaHalf(nint hwnd, bool left)
+    {
+        using var _ = new ScreenPicker.PhysicalPixels();
+        ShowWindow(hwnd, SwRestore);
+        var bounds = UiInspector.ReadWindowBounds(hwnd);
+        int cx = bounds.Width > 0 ? bounds.X + bounds.Width / 2 : 0;
+        int cy = bounds.Height > 0 ? bounds.Y + bounds.Height / 2 : 0;
+        var work = ScreenPicker.MonitorWorkAreaForPoint(cx, cy);
+        if (work.Width < 200 || work.Height < 200) return false;
+        int halfW = work.Width / 2;
+        int x = left ? work.X : work.X + halfW;
+        return MoveWindow(hwnd, x, work.Y, halfW, work.Height, repaint: true);
     }
 
     private static void AddVirtualKey(List<InputPacket> list, ushort vk)
@@ -590,6 +635,7 @@ internal static class InputDriver
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, int attr, out int value, int cbSize);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] private static extern bool BringWindowToTop(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool MoveWindow(nint hwnd, int x, int y, int width, int height, bool repaint);
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(Point point);

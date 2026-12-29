@@ -303,8 +303,42 @@ internal static class SkydiveAcceptanceChecks
                 new FileInfo(blockedFile).SetAccessControl(secReset);
             }
 
+            // Conversational Chrome duplicate profile selection -> bound search context -> cancel safety
+            string dupState = Path.Combine(root, "dup-local-state.json");
+            File.WriteAllText(dupState,
+                """{"profile":{"info_cache":{"Profile 3":{"name":"Santhosh"},"Profile 9":{"name":"Santhosh"},"Profile 15":{"name":"rafiq"}}}}""");
+            ChromeProfileInfo? launchedDupProfile = null;
+            engine.ChromeLocalStatePath = dupState;
+            engine.ReadForeground = () => 0;
+            engine.StepActionOverride = null;
+            engine.LaunchChromeProfileOverride = p =>
+            {
+                launchedDupProfile = p;
+                return $"Opened {p.DisplayName} profile.";
+            };
+            engine.ResetConversation();
+            logs.Clear();
+            engine.SimulateUtteranceAsync("Open Santhosh account").GetAwaiter().GetResult();
+            Check(logs.Any(l => l.Who == "Skydive" &&
+                      l.Text.Contains("1. Santhosh (#1)", StringComparison.Ordinal) &&
+                      l.Text.Contains("2. Santhosh (#2)", StringComparison.Ordinal)),
+                "duplicate Chrome profiles present explicit numbered choices without hiding duplicates");
+
+            logs.Clear();
+            engine.SimulateUtteranceAsync("The second one").GetAwaiter().GetResult();
+            Check(launchedDupProfile is { DirectoryName: "Profile 9", DisplayName: "Santhosh" } &&
+                  engine.SessionState.SelectedChromeProfile?.DirectoryName == "Profile 9",
+                "ordinal reply selects the exact second duplicate Chrome profile and binds session identity");
+
+            engine.SimulateUtteranceAsync("Search BookMyShow").GetAwaiter().GetResult();
+            Check(engine.PendingAction is { Intent: SkydiveIntent.WebSearch, Text: "BookMyShow", Provider: "Chrome" },
+                "follow-up search inherits Chrome + selected profile context automatically while preserving confirmation");
+            engine.SimulateUtteranceAsync("cancel").GetAwaiter().GetResult();
+
+            engine.LaunchChromeProfileOverride = null;
             engine.ReadPointer = null;
             engine.ReadForeground = null;
+            engine.ChromeLocalStatePath = null;
         }
         finally
         {

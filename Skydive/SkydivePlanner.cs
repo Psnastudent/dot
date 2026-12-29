@@ -28,7 +28,7 @@ internal sealed class SkydivePlanner
         return steps[0];
     }
 
-    internal async Task<IReadOnlyList<SkydiveAction>> PlanStepsAsync(string utterance, CancellationToken ct)
+    internal async Task<IReadOnlyList<SkydiveAction>> PlanStepsAsync(string utterance, CancellationToken ct, string? sessionHint = null)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -36,13 +36,15 @@ internal sealed class SkydivePlanner
         if (string.IsNullOrWhiteSpace(model))
             return [new SkydiveAction(SkydiveIntent.ChatAnswer, Text: "Select an Ollama model in Settings first, or try a direct command like open Chrome or ask Claude.")];
 
+        string contextLine = string.IsNullOrWhiteSpace(sessionHint) ? "" : $"\nSafe session state: {sessionHint}";
         string system =
             "You are Skydive inside Dot on Windows. Convert the user's speech (English or Tamil slang / Tanglish like pannu=do, podu=play, niruthu=stop, moodu=close, thirappu=open, anuppu=send, paaru=look, kora=lower) into ONE JSON object only.\n" +
-            "Allowed intents: type_text, key_action, click_target, highlight_target, scroll, open_app, close_app, switch_window, switch_profile, play_spotify, media_play, media_pause, media_next, media_prev, media_stop, volume_up, volume_down, volume_mute, web_search, whatsapp_open, whatsapp_send, email_send, email_read, calendar_read, google_login, ask_ai, explain_screen, chat.\n" +
+            "Allowed intents: type_text, key_action, click_target, highlight_target, screen_annotate, scroll, open_app, open_url, close_app, switch_window, window_control, switch_profile, browser_control, file_action, play_spotify, media_play, media_pause, media_next, media_prev, media_stop, volume_up, volume_down, volume_mute, web_search, whatsapp_open, whatsapp_send, email_send, email_read, calendar_read, google_login, ask_ai, explain_screen, chat.\n" +
             "Use click_target ONLY if the user clearly asks to click/press a named control. Otherwise use chat or another matching intent.\n" +
             $"For a short multi-step request, optionally return {{\"steps\":[...]}} with at most {MaxSteps} objects.\n" +
             "Use exact user words for recipient/body/text; never invent recipients or extra body sentences.\n" +
-            "Schema: {\"intent\":\"...\",\"target\":\"\",\"recipient\":\"\",\"subject\":\"\",\"body\":\"\",\"text\":\"\",\"provider\":\"\",\"reply\":\"\"}";
+            "Schema: {\"intent\":\"...\",\"target\":\"\",\"recipient\":\"\",\"subject\":\"\",\"body\":\"\",\"text\":\"\",\"provider\":\"\",\"reply\":\"\"}" +
+            contextLine;
 
         var history = new List<(string Role, string Content)>
         {
@@ -161,8 +163,20 @@ internal sealed class SkydivePlanner
                 new SkydiveAction(SkydiveIntent.KeyAction, Target: target.ToLowerInvariant()),
             "click_target" when target.Length > 0 => new SkydiveAction(SkydiveIntent.ClickTarget, Target: target, Text: "left"),
             "highlight_target" => new SkydiveAction(SkydiveIntent.HighlightTarget, Target: target.Length > 0 ? target : text),
-            "scroll" => new SkydiveAction(SkydiveIntent.Scroll, Amount: text.Contains("up", StringComparison.OrdinalIgnoreCase) ? 360 : -360),
+            "screen_annotate" when target is "numbers" or "circle" or "arrow" or "box" or "clear" or "read_screen" =>
+                new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: target, Text: text),
+            "scroll" => new SkydiveAction(SkydiveIntent.Scroll,
+                Target: target is "left" or "right" ? target : "",
+                Amount: text.Contains("up", StringComparison.OrdinalIgnoreCase) || target == "right" ? 360 : -360),
             "open_app" when target.Length > 0 => new SkydiveAction(SkydiveIntent.OpenApp, Target: target),
+            "open_url" when target.Length > 0 && BrowserControlService.ResolveKnownWebsiteUrl(target) is { } url =>
+                new SkydiveAction(SkydiveIntent.OpenUrl, Target: url, Provider: provider),
+            "window_control" when target is "minimize" or "maximize" or "restore" or "snap_left" or "snap_right" =>
+                new SkydiveAction(SkydiveIntent.WindowControl, Target: target, Text: text),
+            "browser_control" when target is "back" or "forward" or "refresh" or "next_tab" or "prev_tab" or "switch_tab" or "find_in_page" or "open_result" or "list_results" =>
+                new SkydiveAction(SkydiveIntent.BrowserControl, Target: target, Text: text, Amount: target == "open_result" ? 1 : 0),
+            "file_action" when target is "open_folder" or "open_document" && text.Length > 0 =>
+                new SkydiveAction(SkydiveIntent.FileAction, Target: target, Text: text),
             "switch_window" when target.Length > 0 =>
                 new SkydiveAction(SkydiveIntent.SwitchWindow, Target: AppCatalog.NormalizeAppAlias(target)),
             "switch_profile" when text.Length > 0 || target.Length > 0 =>
@@ -173,7 +187,7 @@ internal sealed class SkydivePlanner
                 or "volume_up" or "volume_down" or "volume_mute" =>
                 new SkydiveAction(SkydiveIntent.KeyAction, Target: intent),
             "close_app" when target.Length > 0 => SkydiveParser.BuildCloseAction(target),
-            "web_search" when text.Length > 0 => new SkydiveAction(SkydiveIntent.WebSearch, Text: text),
+            "web_search" when text.Length > 0 => new SkydiveAction(SkydiveIntent.WebSearch, Target: target, Text: text, Provider: provider),
             "whatsapp_open" => new SkydiveAction(SkydiveIntent.WhatsAppOpen, Recipient: recipient.Length > 0 ? recipient : target),
             "whatsapp_send" when recipient.Length > 0 && body.Length > 0 => new SkydiveAction(
                 SkydiveIntent.WhatsAppSend, Recipient: recipient, Body: body, RequiresConfirmation: true),

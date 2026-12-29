@@ -51,7 +51,15 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
     private volatile ConversationSession conversation = new(ConversationLanguage.Auto, null);
 
     private PendingClarification? activeClarification;
-    private sealed record PendingClarification(bool IsChromeProfile, nint WindowHandle, IReadOnlyList<string> Options, DateTimeOffset ExpiresAt);
+    private readonly SkydiveSessionContext sessionContext = new();
+    private sealed record PendingClarification(
+        bool IsChromeProfile,
+        nint WindowHandle,
+        IReadOnlyList<string> Options,
+        DateTimeOffset ExpiresAt,
+        IReadOnlyList<ScreenTarget>? ChromeTargets = null,
+        IReadOnlyList<ChromeProfileInfo>? ChromeProfileDirs = null);
+    private sealed record IndexedOption(int Index, string Name);
     private string? pendingSteering;
     private readonly object steeringGate = new();
     private volatile bool isMultiStepRunning;
@@ -112,8 +120,10 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
     internal Func<nint, string> DescribeDisplay = Dot.Capture.ScreenPicker.DescribeDisplay;
     internal Func<string, CancellationToken, Task<bool>>? ReviewSteps;
     internal Func<SkydiveAction, CancellationToken, Task<string>>? StepActionOverride;
+    internal Func<ChromeProfileInfo, string>? LaunchChromeProfileOverride;
 
     internal SkydiveState State { get; private set; } = SkydiveState.Idle;
+    internal SessionSnapshot SessionState => sessionContext.Snapshot();
     internal bool InDictationMode => dictationMode;
     internal SkydiveAction? PendingAction => Volatile.Read(ref pendingAction);
     internal bool ConversationMode => conversation.Chat != null;
@@ -145,6 +155,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
 
     internal void ResetConversation()
     {
+        sessionContext.Clear();
+        activeClarification = null;
         CancellationTokenSource? loop, work, scope;
         lock (conversationGate)
         {
@@ -495,7 +507,13 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         return prefix + (action.Intent switch
         {
             SkydiveIntent.OpenApp => $"Open {action.Target}.",
+            SkydiveIntent.OpenUrl => $"Open URL {action.Target}.",
             SkydiveIntent.SwitchWindow => $"Switch to {action.Target}.",
+            SkydiveIntent.WindowControl => $"Window {action.Target}.",
+            SkydiveIntent.BrowserControl => $"Browser {action.Target}.",
+            SkydiveIntent.WebSearch => $"Search {(string.IsNullOrWhiteSpace(action.Target) ? "Google" : action.Target)} for {action.Text}.",
+            SkydiveIntent.FileAction => $"{action.Target.Replace('_', ' ')}: {action.Text}.",
+            SkydiveIntent.ScreenAnnotate => $"Screen annotate: {action.Target}.",
             SkydiveIntent.SignInHelper when action.Text.Length > 0 => $"Chrome profile: {action.Text}.",
             SkydiveIntent.ClickTarget => $"Click {action.Target}.",
             _ => "Recognized a direct command."
@@ -771,16 +789,42 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         ? "Choose a contact by number or cancel."
         : "Review the preview, then click Approve or Cancel.";
 
-    private static int ChoiceIndex(string input)
+    internal static int ChoiceIndex(string input)
     {
-        string word = input.TrimEnd('.', '!', '?').Trim().ToLowerInvariant();
-        if (word.StartsWith("number ", StringComparison.Ordinal)) word = word[7..];
-        return word switch
+        if (string.IsNullOrWhiteSpace(input)) return -1;
+        string clean = SkydiveTanglish.StripConversationalFillers(input.Trim()).TrimEnd('.', '!', '?').Trim().ToLowerInvariant();
+        if (clean.Length == 0) return -1;
+
+        var m = System.Text.RegularExpressions.Regex.Match(clean,
+            @"^(?:(?:open|select|pick|choose|use|click|try|take)\s+)?(?:the\s+)?(?:(?:number|option|choice|no\.?)\s+)?(?<num>\d{1,2}(?:st|nd|rd|th)?|one|first|two|second|three|third|four|fourth|five|fifth|six|sixth|seven|seventh|eight|eighth|nine|ninth|ten|tenth)(?:\s+(?:chrome\s+)?(?:account|accounnt|acount|profile|profyle|propile|propine|profying|contact|option|choice|item|one))?(?:\s+please)?$",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        if (!m.Success) return -1;
+
+        string token = m.Groups["num"].Value;
+        return token switch
         {
-            "one" or "first" => 0, "two" or "second" => 1, "three" or "third" => 2,
-            "four" or "fourth" => 3, "five" or "fifth" => 4, "six" or "sixth" => 5,
-            _ => int.TryParse(word, out int i) && i > 0 ? i - 1 : -1
+            "one" or "first" => 0,
+            "two" or "second" => 1,
+            "three" or "third" => 2,
+            "four" or "fourth" => 3,
+            "five" or "fifth" => 4,
+            "six" or "sixth" => 5,
+            "seven" or "seventh" => 6,
+            "eight" or "eighth" => 7,
+            "nine" or "ninth" => 8,
+            "ten" or "tenth" => 9,
+            _ => ParseOrdinalOrInt(token)
         };
+    }
+
+    private static int ParseOrdinalOrInt(string token)
+    {
+        if (token.EndsWith("st", StringComparison.Ordinal) ||
+            token.EndsWith("nd", StringComparison.Ordinal) ||
+            token.EndsWith("rd", StringComparison.Ordinal) ||
+            token.EndsWith("th", StringComparison.Ordinal))
+            token = token[..^2];
+        return int.TryParse(token, out int n) && n > 0 ? n - 1 : -1;
     }
 
     private async Task ProcessUtteranceAsync(string rawUtterance, bool speakReply, CancellationToken ct,
@@ -835,6 +879,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
 
             LogEntry?.Invoke("You", utterance);
             audit("Skydive heard command");
+            sessionContext.RecordCommandStart(utterance, "Processing");
 
             string effectiveUtterance = !dictationMode
                 ? SkydiveContextCorrector.Correct(utterance, BuildLiveCorrectionVocabulary())
@@ -854,12 +899,24 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 var multiSteps = SkydiveParser.TryParseMultiStep(effectiveUtterance, false, false);
                 if (multiSteps != null)
                 {
+                    multiSteps = multiSteps.Select(ApplySessionContext).ToArray();
                     await ExecuteStepsAsync(multiSteps, session, speakReply, ct).ConfigureAwait(false);
                     return;
                 }
             }
 
             var action = SkydiveParser.Parse(effectiveUtterance, dictationMode, pending != null);
+            if (action == null && pending == null && !dictationMode && sessionContext.LastScreenTargets.Count > 0)
+            {
+                int screenIdx = ChoiceIndex(effectiveUtterance);
+                if (screenIdx >= 0 && screenIdx < sessionContext.LastScreenTargets.Count)
+                {
+                    var picked = sessionContext.LastScreenTargets[screenIdx];
+                    action = picked.Role == "Hyperlink"
+                        ? new SkydiveAction(SkydiveIntent.BrowserControl, Target: "open_result", Amount: screenIdx + 1)
+                        : new SkydiveAction(SkydiveIntent.ClickTarget, Target: picked.Label, Text: "left");
+                }
+            }
 
             if (pending != null && action?.Intent is not (SkydiveIntent.Cancel or SkydiveIntent.Stop))
             {
@@ -903,9 +960,10 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             {
                 SetState(SkydiveState.Thinking, "Thinking locally…");
                 await EnsureLocalModelAsync(ct).ConfigureAwait(false);
-                var plannedSteps = await planner.PlanStepsAsync(utterance, ct).ConfigureAwait(false);
+                var plannedSteps = await planner.PlanStepsAsync(utterance, ct, FormatPlannerSessionHint()).ConfigureAwait(false);
                 if (plannedSteps.Count > 1)
                 {
+                    plannedSteps = plannedSteps.Select(ApplySessionContext).ToArray();
                     await ExecuteStepsAsync(plannedSteps, session, speakReply, ct).ConfigureAwait(false);
                     return;
                 }
@@ -914,6 +972,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     !await ReviewPlanAsync([action], ct).ConfigureAwait(false)) return;
             }
 
+            action = ApplySessionContext(action);
             if (action.Destination == null) action = prefs.Skydive.CorrectAction(action);
             if (action.Intent == SkydiveIntent.Stop)
             {
@@ -975,7 +1034,13 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     throw new InvalidOperationException("Name a supported AI service. Nothing was sent.");
                 bool direct = action.Intent == SkydiveIntent.AskAiProvider && prefs.Skydive.AutoQueryOnlineProviders &&
                     AiAppBridge.HasApiKey(action.Provider, prefs);
-                string destination = search ? "Google Search in your browser" : $"{action.Provider} app or browser";
+                string engineLabel = string.IsNullOrWhiteSpace(action.Target) ? "Google Search" : $"{action.Target} Search";
+                string rawBrowser = string.IsNullOrWhiteSpace(action.Provider) ? "your browser" : action.Provider;
+                string browserLabel = rawBrowser.Equals("Chrome", StringComparison.OrdinalIgnoreCase) &&
+                    sessionContext.SelectedChromeProfile is { } selProf
+                    ? $"Chrome ({selProf.DisplayName})"
+                    : rawBrowser;
+                string destination = search ? $"{engineLabel} in {browserLabel}" : $"{action.Provider} app or browser";
                 if (direct)
                 {
                     var packet = AiAppBridge.PrepareApi(action.Provider, action.Text, prefs);
@@ -1039,9 +1104,9 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             var actSw = Stopwatch.StartNew();
             string reply = StepActionOverride != null
                 ? await StepActionOverride(action, ct).ConfigureAwait(false)
-                : await ExecuteActionAsync(action, ct).ConfigureAwait(false);
+                : await ExecuteActionWithLoopAsync(action, ct).ConfigureAwait(false);
             actSw.Stop();
-            Trace.Record(DescribeStep(action), actSw.ElapsedMilliseconds, reply);
+            sessionContext.UpdateTaskOutcome(reply);
             if (!string.IsNullOrWhiteSpace(reply))
                 LogEntry?.Invoke("Skydive", reply);
 
@@ -1239,11 +1304,21 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 return "Dictation mode off.";
 
             case SkydiveIntent.TypeText:
+            {
                 EnsureDesktopControl();
                 string toType = dictationMode ? action.Text + " " : action.Text;
-                InputDriver.TypeUnicode(toType, ct: ct);
-                audit("Skydive typed text");
-                return dictationMode ? "" : "Typed.";
+                if (ReadForeground != null)
+                {
+                    InputDriver.TypeUnicode(toType, ct: ct);
+                    audit("Skydive typed text");
+                    return dictationMode ? "" : "Typed.";
+                }
+                var insertRes = TextInputService.InsertText(toType, ct: ct);
+                if (!string.IsNullOrWhiteSpace(insertRes.AppName))
+                    sessionContext.SetActiveApplication(insertRes.AppName);
+                audit($"Skydive typed text ({insertRes.Method}, verified={insertRes.Verified})");
+                return dictationMode ? "" : insertRes.Message;
+            }
 
             case SkydiveIntent.KeyAction:
                 if (InputDriver.IsGlobalMediaKey(action.Target))
@@ -1282,6 +1357,12 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
 
             case SkydiveIntent.Scroll:
                 EnsureDesktopControl();
+                if (action.Target is "left" or "right")
+                {
+                    int deltaX = action.Amount != 0 ? action.Amount : (action.Target == "left" ? -360 : 360);
+                    InputDriver.ScrollHorizontal(deltaX, ct);
+                    return deltaX < 0 ? "Scrolled left." : "Scrolled right.";
+                }
                 InputDriver.Scroll(action.Amount == 0 ? -360 : action.Amount, ct);
                 return action.Amount > 0 ? "Scrolled up." : "Scrolled down.";
 
@@ -1293,10 +1374,26 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 if (snap.IsSensitive)
                     throw new InvalidOperationException("Screen privacy check blocked clicking this window.");
                 var profiles = GetChromeProfileTargets(snap);
-                var target = profiles.Count > 0
-                    ? FindChromeProfileTarget(snap, prefs.Skydive.CorrectName(StripProfileLabel(action.Target)))
-                        ?? UiInspector.FindActionTarget(snap, action.Target, exactOnly: true)
-                    : UiInspector.FindActionTarget(snap, action.Target);
+                ScreenTarget? target;
+                if (profiles.Count > 0)
+                {
+                    string profQuery = prefs.Skydive.CorrectName(StripProfileLabel(action.Target));
+                    int ordIdx = ChoiceIndex(profQuery);
+                    var profMatches = ordIdx >= 0
+                        ? (ordIdx < profiles.Count ? new[] { profiles[ordIdx] } : [])
+                        : FindChromeProfileTargets(snap, profQuery);
+                    if (profMatches.Count > 1)
+                        throw new InvalidOperationException(SetChromeClarification(hwnd, profMatches, profQuery));
+                    target = profMatches.Count == 1
+                        ? profMatches[0]
+                        : UiInspector.FindActionTarget(snap, action.Target, exactOnly: true);
+                    if (target == null)
+                        throw new InvalidOperationException(SetChromeClarification(hwnd, profiles));
+                }
+                else
+                {
+                    target = UiInspector.FindActionTarget(snap, action.Target);
+                }
                 if (target == null)
                 {
                     string[] candidates = UiInspector.FindSimilarControls(snap, action.Target);
@@ -1358,22 +1455,44 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             {
                 if (!LocalAccess)
                     throw new InvalidOperationException("Return to local mode to search files on your PC.");
-                string folderPath = ResolveAllowedUserFolder(action.Target);
                 string query = (action.Text ?? "").Trim();
-                var report = DocumentTools.SearchWithReport(folderPath, query, ct);
-                audit($"Skydive searched {action.Target}");
+                bool allFolders = action.Target.Equals("All", StringComparison.OrdinalIgnoreCase);
+                DocumentSearchReport report;
+                if (allFolders && ResolveUserFolderPath == null)
+                {
+                    var items = new List<DocumentChoice>();
+                    var denied = new List<string>();
+                    bool truncated = false;
+                    foreach (string tag in new[] { "Documents", "Downloads", "Desktop" })
+                    {
+                        string path = ResolveAllowedUserFolder(tag);
+                        if (!System.IO.Directory.Exists(path)) continue;
+                        var part = DocumentTools.SearchWithReport(path, query, ct);
+                        items.AddRange(part.Items);
+                        if (part.Truncated) truncated = true;
+                        denied.AddRange(part.DeniedPaths);
+                    }
+                    report = new DocumentSearchReport(items.ToArray(), truncated, denied.ToArray());
+                }
+                else
+                {
+                    string folderPath = ResolveAllowedUserFolder(action.Target);
+                    report = DocumentTools.SearchWithReport(folderPath, query, ct);
+                }
+                string scopeLabel = allFolders ? "Documents, Downloads, and Desktop" : action.Target;
+                audit($"Skydive searched {scopeLabel}");
                 var parts = new List<string>();
                 if (report.Items.Length > 0)
                 {
-                    string list = string.Join(", ", report.Items.Take(5).Select(f => f.Name));
+                    string list = string.Join(", ", report.Items.Take(5).Select(f => System.IO.Path.GetFileName(f.FullName)));
                     string extra = report.Items.Length > 5 ? $" (+{report.Items.Length - 5} more)" : "";
-                    parts.Add($"Found {report.Items.Length} file(s) in {action.Target}: {list}{extra}.");
+                    parts.Add($"Found {report.Items.Length} file(s) in {scopeLabel}: {list}{extra}.");
                 }
                 else
                 {
                     parts.Add(string.IsNullOrEmpty(query)
-                        ? $"No matching supported files in {action.Target}."
-                        : $"No files matching “{query}” in {action.Target}.");
+                        ? $"No matching supported files in {scopeLabel}."
+                        : $"No files matching “{query}” in {scopeLabel}.");
                 }
                 if (report.DeniedPaths.Length > 0)
                     parts.Add($"Access denied by Windows permissions ({report.DeniedPaths.Length}): {string.Join(", ", report.DeniedPaths.Take(4))}.");
@@ -1390,11 +1509,13 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                     if (matching.Count == 1 && AppCatalog.FocusWindowHandle(matching[0].Handle))
                     {
                         audit("Skydive window switched");
+                        sessionContext.SetActiveApplication(action.Target);
                         return $"Switched to {action.Target}.";
                     }
                     if (AppCatalog.FocusAppWindow(action.Target))
                     {
                         audit("Skydive window switched");
+                        sessionContext.SetActiveApplication(action.Target);
                         return $"Switched to {action.Target}.";
                     }
                 }
@@ -1402,6 +1523,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 {
                     audit("Skydive open requested");
                     string launched = AppCatalog.Launch(action.Target);
+                    sessionContext.SetActiveApplication(action.Target);
                     if (ReadForeground == null)
                     {
                         var appeared = await VisualSettler.WaitForWindowAsync(action.Target, TimeSpan.FromMilliseconds(1500), ct).ConfigureAwait(false);
@@ -1421,6 +1543,193 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 }
             }
 
+            case SkydiveIntent.OpenUrl:
+            {
+                EnsureDesktopControl();
+                string openReply = BrowserControlService.OpenUrl(action.Target, action.Provider, sessionContext);
+                if (ReadForeground == null)
+                {
+                    string waitBrowser = sessionContext.ResolveImpliedBrowser(action.Provider);
+                    if (string.IsNullOrWhiteSpace(waitBrowser)) waitBrowser = "Chrome";
+                    var appeared = await VisualSettler.WaitForWindowAsync(waitBrowser, TimeSpan.FromMilliseconds(1500), ct).ConfigureAwait(false);
+                    if (appeared.Count > 0) TryFocusLaunchedSafely(waitBrowser, appeared);
+                }
+                audit("Skydive opened URL");
+                return openReply;
+            }
+
+            case SkydiveIntent.WindowControl:
+            {
+                EnsureDesktopControl();
+                nint winHwnd = string.IsNullOrWhiteSpace(action.Text)
+                    ? InputDriver.ResolveExternalTargetOrThrow()
+                    : AppCatalog.FindMatchingWindows(action.Text).FirstOrDefault()?.Handle ?? 0;
+                if (winHwnd == 0)
+                    throw new WindowNotFoundException(string.IsNullOrWhiteSpace(action.Text) ? "active" : action.Text);
+                bool ok = InputDriver.ApplyWindowCommand(winHwnd, action.Target);
+                if (!ok) throw new InvalidOperationException($"Could not {action.Target.Replace('_', ' ')} that window.");
+                audit("Skydive window " + action.Target);
+                string label = string.IsNullOrWhiteSpace(action.Text) ? "the active window" : action.Text;
+                return $"{char.ToUpperInvariant(action.Target[0])}{action.Target[1..].Replace('_', ' ')}d {label}.";
+            }
+
+            case SkydiveIntent.BrowserControl:
+            {
+                EnsureDesktopControl();
+                nint browserHwnd = BrowserControlService.ResolveActiveBrowserWindow(sessionContext);
+                if (browserHwnd == 0)
+                    throw new WindowNotFoundException("browser");
+                if (ReadForeground == null) AppCatalog.FocusWindowHandle(browserHwnd);
+                InputDriver.FocusAndVerifyExternalWindow(browserHwnd);
+                switch (action.Target)
+                {
+                    case "back":
+                        InputDriver.PressVerifiedCombo(browserHwnd, Recheck, InputDriver.VkMenu, InputDriver.VkLeft);
+                        return "Went back in browser.";
+                    case "forward":
+                        InputDriver.PressVerifiedCombo(browserHwnd, Recheck, InputDriver.VkMenu, InputDriver.VkRight);
+                        return "Went forward in browser.";
+                    case "refresh":
+                        InputDriver.PressVerifiedCombo(browserHwnd, Recheck, InputDriver.VkControl, (ushort)'R');
+                        return "Refreshed the page.";
+                    case "next_tab":
+                        InputDriver.PressVerifiedCombo(browserHwnd, Recheck, InputDriver.VkControl, InputDriver.VkTab);
+                        return "Switched to next tab.";
+                    case "prev_tab":
+                        InputDriver.PressVerifiedCombo(browserHwnd, Recheck, InputDriver.VkControl, InputDriver.VkShift, InputDriver.VkTab);
+                        return "Switched to previous tab.";
+                    case "switch_tab":
+                        string? tabMsg = BrowserControlService.TrySwitchNamedTab(browserHwnd, action.Text);
+                        if (tabMsg == null) throw new TabNotFoundException(action.Text);
+                        return tabMsg;
+                    case "find_in_page":
+                        InputDriver.PressVerifiedCombo(browserHwnd, Recheck, InputDriver.VkControl, (ushort)'F');
+                        await Task.Delay(75, ct).ConfigureAwait(false);
+                        var findRes = TextInputService.InsertText(action.Text, browserHwnd, ct);
+                        return findRes.Sent ? $"Searched page for “{action.Text}”." : "Could not enter page search query.";
+                    case "list_results":
+                    case "open_result":
+                        var links = await BrowserControlService.DiscoverPageResultsAsync(browserHwnd, ct).ConfigureAwait(false);
+                        if (links.Count == 0)
+                            throw new InvalidOperationException("No search result links were accessible on this page yet. Wait for the page to finish loading or say show numbers.");
+                        sessionContext.SetScreenTargets(links);
+                        lastSafeUiLabels = links.Select(l => l.Label).Take(12).ToArray();
+                        _ = overlay.Dispatcher.BeginInvoke(() => overlay.ShowNumberedTargets(
+                            links.Take(9).Select(l => (l.Bounds, l.Label)).ToArray(), 5500));
+                        if (action.Target == "list_results")
+                        {
+                            string formattedLinks = string.Join(", ", links.Take(5).Select((l, i) => $"{i + 1}. {l.Label}"));
+                            return $"Results: {formattedLinks}. Say 'open the first result' or a number.";
+                        }
+                        int rIdx = Math.Max(0, action.Amount - 1);
+                        if (rIdx >= links.Count)
+                            throw new InvalidOperationException($"Only {links.Count} result(s) visible right now.");
+                        var chosenLink = links[rIdx];
+                        _ = overlay.Dispatcher.BeginInvoke(() => overlay.ShowTarget(chosenLink.Bounds, chosenLink.Label, 2500));
+                        if (BrowserControlService.TryExtractHref(browserHwnd, chosenLink, out string resultUrl))
+                        {
+                            BrowserControlService.OpenUrl(resultUrl, sessionContext.ResolveImpliedBrowser("Chrome"), sessionContext);
+                            audit("Skydive opened verified search result URL");
+                            return $"Opened result {rIdx + 1}: {chosenLink.Label}.";
+                        }
+                        if (!UiInspector.VerifySafeUiResultPresent(browserHwnd, chosenLink))
+                            throw new InvalidOperationException($"The search result “{chosenLink.Label}” moved or changed. Try listing results again.");
+                        InputDriver.ClickAt(
+                            chosenLink.Bounds.X + chosenLink.Bounds.Width / 2,
+                            chosenLink.Bounds.Y + chosenLink.Bounds.Height / 2,
+                            browserHwnd, false, false, null, ct);
+                        audit("Skydive clicked search result");
+                        return $"Clicked result {rIdx + 1}: {chosenLink.Label}.";
+                    default:
+                        throw new InvalidOperationException("Unsupported browser command.");
+                }
+            }
+
+            case SkydiveIntent.FileAction:
+            {
+                EnsureDesktopControl();
+                if (action.Target == "open_folder")
+                {
+                    string folderPath = ResolveAllowedUserFolder(action.Text);
+                    if (!System.IO.Directory.Exists(folderPath))
+                        throw new InvalidOperationException($"Could not access the {action.Text} folder.");
+                    var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                    psi.ArgumentList.Add(folderPath);
+                    Process.Start(psi)?.Dispose();
+                    sessionContext.SetActiveApplication("File Explorer");
+                    audit("Skydive opened user folder");
+                    return $"Opened {action.Text} in File Explorer.";
+                }
+                if (action.Target == "open_document")
+                {
+                    var foundDocs = new List<DocumentChoice>();
+                    foreach (string tag in new[] { "Documents", "Downloads", "Desktop" })
+                    {
+                        string path = ResolveAllowedUserFolder(tag);
+                        if (!System.IO.Directory.Exists(path)) continue;
+                        var part = DocumentTools.SearchWithReport(path, action.Text, ct);
+                        foundDocs.AddRange(part.Items);
+                    }
+                    if (foundDocs.Count == 0)
+                        throw new InvalidOperationException($"No safe user document matching “{action.Text}” was found.");
+                    if (foundDocs.Count > 1)
+                        return $"Multiple matching files found: {string.Join(", ", foundDocs.Take(5).Select(f => f.Name))}. Say the exact file name to open.";
+                    var doc = foundDocs[0];
+                    if (doc.Size <= 0 || !System.IO.File.Exists(doc.FullName))
+                        throw new InvalidOperationException("The requested document is unavailable.");
+                    Process.Start(new ProcessStartInfo(doc.FullName) { UseShellExecute = true })?.Dispose();
+                    audit("Skydive opened user document");
+                    return $"Opened {doc.Name}.";
+                }
+                throw new InvalidOperationException("Unsupported file command.");
+            }
+
+            case SkydiveIntent.ScreenAnnotate:
+            {
+                if (!LocalAccess)
+                    throw new InvalidOperationException("Return to local mode to inspect or annotate the screen.");
+                if (action.Target == "clear")
+                {
+                    _ = overlay.Dispatcher.BeginInvoke(() => overlay.ClearHighlight());
+                    return "Cleared screen highlights.";
+                }
+                nint hwnd = InputDriver.ResolveTargetWindow();
+                var snap = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
+                if (snap.IsSensitive)
+                    return "Screen inspection paused because a private or sensitive window is active.";
+                if (action.Target == "read_screen")
+                    return UiInspector.SummarizeForModel(snap);
+                if (action.Target == "numbers")
+                {
+                    var interactive = snap.Controls
+                        .Where(c => !c.UnsafeMetadata && !ActionPolicy.IsDangerousControlLabel(c.Label) &&
+                                    c.Bounds is { Width: > 8, Height: > 8 })
+                        .DistinctBy(c => c.Bounds)
+                        .Take(12)
+                        .ToArray();
+                    if (interactive.Length == 0)
+                        return "No safe numbered elements detected on this screen.";
+                    sessionContext.SetScreenTargets(interactive);
+                    lastSafeUiLabels = interactive.Select(i => i.Label).ToArray();
+                    _ = overlay.Dispatcher.BeginInvoke(() => overlay.ShowNumberedTargets(
+                        interactive.Select(i => (i.Bounds, i.Label)).ToArray(), 6000));
+                    string summary = string.Join(", ", interactive.Take(6).Select((c, i) => $"{i + 1}. {c.Label}"));
+                    return $"Showing {interactive.Length} numbered controls: {summary}. Say a number or 'click <number>'.";
+                }
+                var hit = UiInspector.FindActionTarget(snap, action.Text) ?? UiInspector.FindTarget(snap, action.Text);
+                if (hit == null)
+                    return $"I couldn't locate “{action.Text}” on this screen.";
+                if (hit.UnsafeMetadata)
+                    return "Screen annotation skipped that element for safety.";
+                _ = overlay.Dispatcher.BeginInvoke(() =>
+                {
+                    if (action.Target == "arrow") overlay.ShowArrowTo(hit.Bounds, hit.Label, 3800);
+                    else if (action.Target == "circle") overlay.ShowCircle(hit.Bounds, hit.Label, 3800);
+                    else overlay.ShowTarget(hit.Bounds, hit.Label, 3800);
+                });
+                return $"Marked “{hit.Label}” on screen.";
+            }
+
             case SkydiveIntent.CloseApp:
                 EnsureDesktopControl();
                 audit("Skydive app close requested");
@@ -1433,11 +1742,22 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 return await MediaBridge.PlayOnSpotifyAsync(action.Text, overlay, stepAsidePanel, ct).ConfigureAwait(false);
 
             case SkydiveIntent.WebSearch:
+            {
                 EnsureDesktopControl();
-                string searchUrl = "https://www.google.com/search?q=" + Uri.EscapeDataString(action.Text);
+                string searchUrl = BrowserControlService.BuildSearchUrl(action.Text, action.Target);
                 Recheck();
-                Process.Start(new ProcessStartInfo(searchUrl) { UseShellExecute = true })?.Dispose();
-                return $"Searched Google for {action.Text}.";
+                string browserMsg = BrowserControlService.OpenUrl(searchUrl, action.Provider, sessionContext);
+                if (ReadForeground == null)
+                {
+                    string waitBrowser = sessionContext.ResolveImpliedBrowser(action.Provider);
+                    if (string.IsNullOrWhiteSpace(waitBrowser)) waitBrowser = "Chrome";
+                    var appeared = await VisualSettler.WaitForWindowAsync(waitBrowser, TimeSpan.FromMilliseconds(1400), ct).ConfigureAwait(false);
+                    if (appeared.Count > 0) TryFocusLaunchedSafely(waitBrowser, appeared);
+                }
+                string engine = string.IsNullOrWhiteSpace(action.Target) ? "Google" : action.Target;
+                sessionContext.SetSearchState(action.Text, engine, sessionContext.ResolveImpliedBrowser(action.Provider), searchUrl);
+                return $"Searched {engine} for “{action.Text}”. {browserMsg}";
+            }
 
             case SkydiveIntent.WhatsAppOpen:
                 EnsureDesktopControl();
@@ -1500,26 +1820,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                         var snap = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
                         if (!snap.IsSensitive)
                         {
-                            var profileBtn = FindChromeProfileTarget(snap, profileQuery);
-                            if (profileBtn != null)
-                            {
-                                activeClarification = null;
-                                await ClickScreenTargetAsync(hwnd, profileBtn, "left", ct, snap).ConfigureAwait(false);
-                                return $"Opened {StripProfileLabel(profileBtn.Label)} profile.";
-                            }
-
-                            var profiles = GetChromeProfileTargets(snap);
-                            if (profiles.Count == 1 && string.IsNullOrWhiteSpace(profileQuery))
-                            {
-                                activeClarification = null;
-                                await ClickScreenTargetAsync(hwnd, profiles[0], "left", ct, snap).ConfigureAwait(false);
-                                return $"Clicked {profiles[0].Label}.";
-                            }
-                            if (profiles.Count > 1 || profileQuery.Length > 0)
-                            {
-                                SetChromeClarification(hwnd, profiles);
-                                return ProfileHint(profiles);
-                            }
+                            if (await ResolveChromePickerSnapshotAsync(snap, hwnd, profileQuery, null, ct).ConfigureAwait(false) is { } pickerReply)
+                                return pickerReply;
 
                             var loginBtn = UiInspector.FindActionTarget(snap, "Sign in with Google", true)
                                 ?? UiInspector.FindActionTarget(snap, "Continue with Google", true)
@@ -1916,10 +2218,129 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
     {
         foreach (var name in prefs.Skydive.NameCorrections.Values) yield return name;
         foreach (var p in ChromeProfiles.LoadProfiles(ChromeLocalStatePath)) yield return p.DisplayName;
-        foreach (var label in lastSafeUiLabels) yield return label;
+        var s = sessionContext.Snapshot();
+        if (!string.IsNullOrWhiteSpace(s.ActiveApplication)) yield return s.ActiveApplication;
+        if (!string.IsNullOrWhiteSpace(s.ActiveBrowser)) yield return s.ActiveBrowser;
+        if (s.SelectedChromeProfile != null) yield return s.SelectedChromeProfile.DisplayName;
+        foreach (string c in s.PreviousChoices) yield return c;
+        foreach (string label in lastSafeUiLabels) yield return label;
         foreach (var key in prefs.Skydive.Contacts.Keys) yield return key;
         foreach (var app in new[] { "Chrome", "Spotify", "Notepad", "Calculator", "WhatsApp", "YouTube", "ChatGPT", "Claude", "Gemini", "Antigravity", "Settings" })
             yield return app;
+    }
+
+    internal SkydiveAction ApplySessionContext(SkydiveAction action)
+    {
+        if (action.Intent is SkydiveIntent.WebSearch or SkydiveIntent.OpenUrl &&
+            string.IsNullOrWhiteSpace(action.Provider))
+        {
+            string implied = sessionContext.ResolveImpliedBrowser(action.Provider);
+            if (implied.Length > 0)
+                return action with { Provider = implied };
+        }
+        return action;
+    }
+
+    private string FormatPlannerSessionHint()
+    {
+        var s = sessionContext.Snapshot();
+        var parts = new List<string>(5);
+        if (!string.IsNullOrWhiteSpace(s.ActiveApplication)) parts.Add("ActiveApp=" + s.ActiveApplication);
+        if (!string.IsNullOrWhiteSpace(s.ActiveBrowser)) parts.Add("ActiveBrowser=" + s.ActiveBrowser);
+        if (s.SelectedChromeProfile != null) parts.Add("ChromeProfile=" + s.SelectedChromeProfile.DisplayName);
+        if (!string.IsNullOrWhiteSpace(s.LastSearchQuery)) parts.Add("LastSearch=" + s.LastSearchQuery);
+        if (s.PreviousChoices.Count > 0) parts.Add("Choices=" + string.Join("|", s.PreviousChoices.Take(5)));
+        return string.Join("; ", parts);
+    }
+
+    private async Task<string> ExecuteActionWithLoopAsync(SkydiveAction action, CancellationToken ct, ApprovalStamp? approvalStamp = null)
+    {
+        var sw = Stopwatch.StartNew();
+        bool captureVisual = ReadForeground == null &&
+            ActionPolicy.RequiresSafeForegroundWindow(action) &&
+            action.Intent is SkydiveIntent.ClickTarget or SkydiveIntent.BrowserControl or SkydiveIntent.Scroll;
+
+        nint preHwnd = ActionPolicy.UsesDesktopInput(action) ? InputDriver.ResolveTargetWindow() : 0;
+        ScreenSnapshot? preSnap = null;
+        VisualSample? preVisual = null;
+        if (captureVisual && preHwnd != 0)
+        {
+            try
+            {
+                preSnap = await UiInspector.CaptureAsync(preHwnd, ct).ConfigureAwait(false);
+                if (!preSnap.IsSensitive)
+                {
+                    lastSafeUiLabels = preSnap.Controls.Where(c => !c.UnsafeMetadata).Select(c => c.Label).Distinct().Take(12).ToArray();
+                    preVisual = VisualSettler.CaptureVisualSample(preSnap.WindowBounds);
+                }
+            }
+            catch { /* bounded pre-observation is best-effort */ }
+        }
+
+        string reply;
+        bool safeTransientRetry = action.Intent is SkydiveIntent.SwitchWindow or SkydiveIntent.WindowControl
+            || (action.Intent == SkydiveIntent.BrowserControl && action.Target == "list_results");
+        try
+        {
+            reply = await ExecuteActionAsync(action, ct, approvalStamp).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (safeTransientRetry && !ActionPolicy.RequiresConfirmation(action))
+        {
+            await Task.Delay(240, ct).ConfigureAwait(false);
+            reply = await ExecuteActionAsync(action, ct, approvalStamp).ConfigureAwait(false);
+        }
+
+        sw.Stop();
+        if (captureVisual)
+        {
+            try
+            {
+                await ObserveAfterStepAsync(action, preHwnd, InputDriver.ResolveTargetWindow, ct, preSnap, preVisual, sw.ElapsedMilliseconds, reply).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException) when (action.Intent == SkydiveIntent.ClickTarget)
+            {
+                Trace.Record(DescribeStep(action), sw.ElapsedMilliseconds, reply);
+            }
+        }
+        else
+        {
+            nint afterHwnd = ReadForeground == null && ActionPolicy.UsesDesktopInput(action) ? InputDriver.ResolveTargetWindow() : 0;
+            string disp = afterHwnd != 0 ? DescribeDisplay(afterHwnd) : "";
+            Trace.Record(DescribeStep(action), sw.ElapsedMilliseconds, reply, disp);
+        }
+        return reply;
+    }
+
+    private void BindSelectedChromeProfile(string displayName, int occurrenceIndex, nint windowHandle)
+    {
+        if (string.IsNullOrWhiteSpace(displayName)) return;
+        if (displayName.Equals("Guest mode", StringComparison.OrdinalIgnoreCase))
+        {
+            sessionContext.SetSelectedChromeProfile(new ChromeProfileInfo("Guest Profile", "Guest mode"), windowHandle);
+            return;
+        }
+        var matches = ChromeProfiles.FindMatchingProfiles(displayName, ChromeLocalStatePath);
+        ChromeProfileInfo? chosen = matches.Count == 1
+            ? matches[0]
+            : (occurrenceIndex >= 0 && occurrenceIndex < matches.Count
+                ? matches[occurrenceIndex]
+                : (matches.Count > 0 ? matches[0] : null));
+        if (chosen != null)
+            sessionContext.SetSelectedChromeProfile(chosen, windowHandle);
+        else
+            sessionContext.SetActiveApplication("Chrome", "Chrome");
+    }
+
+    private static int CountSameLabelOccurrence(IReadOnlyList<ScreenTarget> list, int selectedIndex)
+    {
+        string target = StripProfileLabel(list[selectedIndex].Label);
+        int occ = 0;
+        for (int i = 0; i < selectedIndex; i++)
+        {
+            if (StripProfileLabel(list[i].Label).Equals(target, StringComparison.OrdinalIgnoreCase))
+                occ++;
+        }
+        return occ;
     }
 
     private string ResolveAllowedUserFolder(string folderTag)
@@ -1930,6 +2351,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         {
             "downloads" => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
             "documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "pictures" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            "videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
             _ => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
         };
     }
@@ -1955,6 +2378,11 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         SkydiveIntent.HighlightTarget => string.IsNullOrWhiteSpace(step.Target) ? "highlight guide" : $"highlight {step.Target}",
         SkydiveIntent.FindFiles => $"find files in {step.Target}",
         SkydiveIntent.SignInHelper => $"open profile {step.Text}".Trim(),
+        SkydiveIntent.OpenUrl => $"open {step.Target}",
+        SkydiveIntent.BrowserControl => $"browser {step.Target}",
+        SkydiveIntent.WindowControl => $"window {step.Target}",
+        SkydiveIntent.FileAction => $"files {step.Target}",
+        SkydiveIntent.ScreenAnnotate => $"annotate {step.Target}",
         _ => step.Intent.ToString()
     };
 
@@ -2053,10 +2481,188 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         return false;
     }
 
-    private void SetChromeClarification(nint hwnd, IReadOnlyList<ScreenTarget> profiles)
+    private string SetChromeClarification(nint hwnd, IReadOnlyList<ScreenTarget> profiles, string? matchedQuery = null)
     {
-        if (profiles.Count == 0) return;
-        activeClarification = new(true, hwnd, profiles.Select(p => StripProfileLabel(p.Label)).ToArray(), DateTimeOffset.UtcNow.AddMinutes(2));
+        if (profiles.Count == 0) return ProfileHint([]);
+        string[] rawNames = profiles.Select(p => StripProfileLabel(p.Label)).ToArray();
+        activeClarification = new(true, hwnd, rawNames, DateTimeOffset.UtcNow.AddMinutes(2), ChromeTargets: profiles.ToArray());
+        string hint = ProfileHint(rawNames, matchedQuery);
+        sessionContext.SetClarificationState(FormatNumberedChromeProfiles(rawNames), hint);
+        return hint;
+    }
+
+    private string SetChromeLocalClarification(IReadOnlyList<ChromeProfileInfo> profiles, string? matchedQuery)
+    {
+        if (profiles.Count == 0) return ProfileHint([]);
+        string[] rawNames = profiles.Select(p => p.DisplayName).ToArray();
+        activeClarification = new(true, 0, rawNames, DateTimeOffset.UtcNow.AddMinutes(2), ChromeProfileDirs: profiles.ToArray());
+        string hint = ProfileHint(rawNames, matchedQuery);
+        sessionContext.SetClarificationState(FormatNumberedChromeProfiles(rawNames), hint);
+        return hint;
+    }
+
+    private int ResolveClarificationIndex(PendingClarification clar, string clean, bool correctName)
+    {
+        int idx = ChoiceIndex(clean);
+        if (idx >= 0 && idx < clar.Options.Count) return idx;
+        string query = correctName ? prefs.Skydive.CorrectName(clean) : clean;
+        var indexed = clar.Options.Select((name, i) => new IndexedOption(i, name)).ToArray();
+        return ChromeProfiles.SelectUniqueCandidate(indexed, o => o.Name, query)?.Index ?? -1;
+    }
+
+    private async Task<string> ActivateClarifiedChromeProfileAsync(PendingClarification clar, int selIdx, CancellationToken ct)
+    {
+        if (clar.ChromeTargets is { } targets && selIdx < targets.Count)
+        {
+            EnsureDesktopControl();
+            nint hwnd = clar.WindowHandle != 0 ? clar.WindowHandle : InputDriver.ResolveTargetWindow();
+            if (hwnd != 0)
+            {
+                if (ReadForeground == null) AppCatalog.FocusWindowHandle(hwnd);
+                var snap = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
+                if (snap.IsSensitive)
+                    throw new InvalidOperationException("Screen privacy check blocked Chrome profile selection.");
+                var live = ResolveLiveChromeCardTarget(snap, targets, selIdx);
+                if (live != null)
+                {
+                    int occIdx = CountSameLabelOccurrence(targets, selIdx);
+                    await ClickScreenTargetAsync(hwnd, live, "left", ct, snap).ConfigureAwait(false);
+                    string chosenLabel = StripProfileLabel(live.Label);
+                    sessionContext.ClearClarificationState();
+                    BindSelectedChromeProfile(chosenLabel, occIdx, hwnd);
+                    if (ReadForeground == null)
+                    {
+                        await Task.Delay(320, ct).ConfigureAwait(false);
+                        nint openedHwnd = AppCatalog.FindMatchingWindows("Chrome")
+                            .FirstOrDefault(w => !w.Title.Contains("Who's using Chrome", StringComparison.OrdinalIgnoreCase))?.Handle ?? 0;
+                        if (openedHwnd != 0) BindSelectedChromeProfile(chosenLabel, occIdx, openedHwnd);
+                    }
+                    return $"Opened {chosenLabel} profile.";
+                }
+            }
+        }
+
+        if (clar.ChromeProfileDirs is { } dirs && selIdx < dirs.Count)
+        {
+            EnsureDesktopControl();
+            var profile = dirs[selIdx];
+            string launched = LaunchChromeProfileOverride != null
+                ? LaunchChromeProfileOverride(profile)
+                : ChromeProfiles.LaunchProfileDirectory(profile);
+            sessionContext.ClearClarificationState();
+            sessionContext.SetSelectedChromeProfile(profile, 0);
+            audit("Skydive opened Chrome profile directory");
+            if (ReadForeground == null)
+            {
+                var appeared = await VisualSettler.WaitForWindowAsync("Chrome", TimeSpan.FromMilliseconds(1600), ct).ConfigureAwait(false);
+                TryFocusLaunchedSafely("Chrome", appeared);
+                nint appearedHwnd = appeared.FirstOrDefault()?.Handle ?? 0;
+                if (appearedHwnd != 0) sessionContext.SetSelectedChromeProfile(profile, appearedHwnd);
+            }
+            return launched;
+        }
+
+        return await OpenChromeProfileAsync(clar.Options[selIdx], ct).ConfigureAwait(false);
+    }
+
+    internal static ScreenTarget? ResolveLiveChromeCardTarget(
+        ScreenSnapshot snap,
+        IReadOnlyList<ScreenTarget> expectedTargets,
+        int selectedIndex)
+    {
+        if (selectedIndex < 0 || selectedIndex >= expectedTargets.Count) return null;
+        var expected = expectedTargets[selectedIndex];
+        string expectedLabel = StripProfileLabel(expected.Label);
+        var liveProfiles = GetChromeProfileTargets(snap);
+        var sameLabel = liveProfiles
+            .Where(c => StripProfileLabel(c.Label).Equals(expectedLabel, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (sameLabel.Length == 0) return null;
+        if (sameLabel.Length == 1) return sameLabel[0];
+
+        if (expected.Bounds is { Width: > 0, Height: > 0 })
+        {
+            ScreenTarget? closest = null;
+            int bestDelta = int.MaxValue;
+            foreach (var candidate in sameLabel)
+            {
+                if (candidate.Bounds is not { Width: > 0, Height: > 0 }) continue;
+                int dx = Math.Abs(candidate.Bounds.X - expected.Bounds.X);
+                int dy = Math.Abs(candidate.Bounds.Y - expected.Bounds.Y);
+                if (dx <= 24 && dy <= 24 && dx + dy < bestDelta)
+                {
+                    bestDelta = dx + dy;
+                    closest = candidate;
+                }
+            }
+            if (closest != null) return closest;
+        }
+
+        int occ = 0;
+        for (int i = 0; i < selectedIndex; i++)
+        {
+            if (StripProfileLabel(expectedTargets[i].Label).Equals(expectedLabel, StringComparison.OrdinalIgnoreCase))
+                occ++;
+        }
+        return occ < sameLabel.Length ? sameLabel[occ] : sameLabel[0];
+    }
+
+    private async Task<string?> ResolveChromePickerSnapshotAsync(
+        ScreenSnapshot snap,
+        nint hwnd,
+        string? profileQuery,
+        Stopwatch? sw,
+        CancellationToken ct)
+    {
+        var profiles = GetChromeProfileTargets(snap);
+        if (profiles.Count == 0) return null;
+
+        string query = (profileQuery ?? "").Trim();
+        if (query.Length > 0)
+        {
+            int ordIdx = ChoiceIndex(query);
+            if (ordIdx >= 0)
+            {
+                if (ordIdx < profiles.Count)
+                {
+                    activeClarification = null;
+                    int occIdx = CountSameLabelOccurrence(profiles, ordIdx);
+                    await ClickScreenTargetAsync(hwnd, profiles[ordIdx], "left", ct, snap).ConfigureAwait(false);
+                    BindSelectedChromeProfile(StripProfileLabel(profiles[ordIdx].Label), occIdx, hwnd);
+                    string openedOrd = $"Opened {StripProfileLabel(profiles[ordIdx].Label)} profile.";
+                    sw?.Stop();
+                    if (sw != null) Trace.Record("open profile ord", sw.ElapsedMilliseconds, openedOrd);
+                    return openedOrd;
+                }
+                return SetChromeClarification(hwnd, profiles);
+            }
+
+            var matches = FindChromeProfileTargets(snap, query);
+            if (matches.Count == 1)
+            {
+                activeClarification = null;
+                await ClickScreenTargetAsync(hwnd, matches[0], "left", ct, snap).ConfigureAwait(false);
+                BindSelectedChromeProfile(StripProfileLabel(matches[0].Label), 0, hwnd);
+                string opened = $"Opened {StripProfileLabel(matches[0].Label)} profile.";
+                if (sw != null) Trace.Record("open profile", sw.ElapsedMilliseconds, opened);
+                return opened;
+            }
+            if (matches.Count > 1)
+                return SetChromeClarification(hwnd, matches, query);
+        }
+        else if (profiles.Count == 1)
+        {
+            activeClarification = null;
+            await ClickScreenTargetAsync(hwnd, profiles[0], "left", ct, snap).ConfigureAwait(false);
+            BindSelectedChromeProfile(StripProfileLabel(profiles[0].Label), 0, hwnd);
+            string single = profiles[0].Label.StartsWith("Open ", StringComparison.OrdinalIgnoreCase)
+                ? $"Opened {StripProfileLabel(profiles[0].Label)} profile."
+                : $"Clicked {profiles[0].Label}.";
+            if (sw != null) Trace.Record("open profile", sw.ElapsedMilliseconds, single);
+            return single;
+        }
+
+        return SetChromeClarification(hwnd, profiles);
     }
 
     private async Task<bool> TryResolveClarificationAsync(string utterance, bool speakReply, CancellationToken ct)
@@ -2078,14 +2684,11 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
 
         if (clar.IsChromeProfile)
         {
-            int idx = ChoiceIndex(clean);
-            string? selectedName = idx >= 0 && idx < clar.Options.Count
-                ? clar.Options[idx]
-                : ChromeProfiles.SelectUniqueCandidate(clar.Options, o => o, prefs.Skydive.CorrectName(clean));
-            if (selectedName != null)
+            int selIdx = ResolveClarificationIndex(clar, clean, correctName: true);
+            if (selIdx >= 0)
             {
                 activeClarification = null;
-                string reply = await OpenChromeProfileAsync(selectedName, ct).ConfigureAwait(false);
+                string reply = await ActivateClarifiedChromeProfileAsync(clar, selIdx, ct).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(reply)) LogEntry?.Invoke("Skydive", reply);
                 if (speakReply && !string.IsNullOrWhiteSpace(reply)) await SpeakInternalAsync(reply, ct).ConfigureAwait(false);
                 SetState(SkydiveState.Idle, reply);
@@ -2094,10 +2697,8 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         }
         else
         {
-            int idx = ChoiceIndex(clean);
-            string? choice = idx >= 0 && idx < clar.Options.Count
-                ? clar.Options[idx]
-                : ChromeProfiles.SelectUniqueCandidate(clar.Options, o => o, clean);
+            int selIdx = ResolveClarificationIndex(clar, clean, correctName: false);
+            string? choice = selIdx >= 0 && selIdx < clar.Options.Count ? clar.Options[selIdx] : null;
             if (choice != null)
             {
                 activeClarification = null;
@@ -2138,25 +2739,15 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             {
                 var snap = await UiInspector.CaptureAsync(win.Handle, ct).ConfigureAwait(false);
                 if (snap.IsSensitive) continue;
-                var profiles = GetChromeProfileTargets(snap);
-                if (profiles.Count == 0) continue;
+                if (GetChromeProfileTargets(snap).Count == 0) continue;
 
                 AppCatalog.FocusWindowHandle(win.Handle);
-                var btn = FindChromeProfileTarget(snap, query);
-                if (btn != null)
-                {
-                    activeClarification = null;
-                    await ClickScreenTargetAsync(win.Handle, btn, "left", ct, snap).ConfigureAwait(false);
-                    string opened = $"Opened {StripProfileLabel(btn.Label)} profile.";
-                    Trace.Record("open profile", sw.ElapsedMilliseconds, opened);
-                    return opened;
-                }
-                SetChromeClarification(win.Handle, profiles);
-                return ProfileHint(profiles);
+                if (await ResolveChromePickerSnapshotAsync(snap, win.Handle, query, sw, ct).ConfigureAwait(false) is { } pickerReply)
+                    return pickerReply;
             }
 
             // Next check if an already-open regular Chrome window uniquely matches the requested profile name.
-            if (!string.IsNullOrWhiteSpace(query))
+            if (!string.IsNullOrWhiteSpace(query) && ChoiceIndex(query) < 0)
             {
                 var matchingWin = ChromeProfiles.SelectUniqueCandidate(
                     chromeWindows.Where(w => !ScreenSafety.PrivateLabel(w.Title)),
@@ -2179,20 +2770,47 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
                 return existingResult;
         }
 
-        // Launch the exact verified Chrome profile directory directly via Chrome Local State when known.
-        var localProfile = ChromeProfiles.ResolveProfile(query, ChromeLocalStatePath);
-        if (localProfile != null && !string.IsNullOrWhiteSpace(DesktopApps.ChromePath) && System.IO.File.Exists(DesktopApps.ChromePath))
+        // Launch the exact verified Chrome profile directory directly via Chrome Local State when uniquely known,
+        // or offer numbered disambiguation immediately if duplicate profiles share the requested name.
+        var localMatches = ChoiceIndex(query) < 0
+            ? ChromeProfiles.FindMatchingProfiles(query, ChromeLocalStatePath)
+            : [];
+        if (localMatches.Count == 1 && (LaunchChromeProfileOverride != null || (!string.IsNullOrWhiteSpace(DesktopApps.ChromePath) && System.IO.File.Exists(DesktopApps.ChromePath))))
         {
             activeClarification = null;
-            string launched = ChromeProfiles.LaunchProfileDirectory(localProfile);
+            string launched = LaunchChromeProfileOverride != null
+                ? LaunchChromeProfileOverride(localMatches[0])
+                : ChromeProfiles.LaunchProfileDirectory(localMatches[0]);
+            sessionContext.SetSelectedChromeProfile(localMatches[0], 0);
+            audit("Skydive opened Chrome profile directory");
+            Trace.Record("open profile dir", sw.ElapsedMilliseconds, launched);
             if (ReadForeground == null)
             {
                 var appeared = await VisualSettler.WaitForWindowAsync("Chrome", TimeSpan.FromMilliseconds(1600), ct).ConfigureAwait(false);
                 TryFocusLaunchedSafely("Chrome", appeared);
+                nint appearedHwnd = appeared.FirstOrDefault()?.Handle ?? 0;
+                if (appearedHwnd != 0) sessionContext.SetSelectedChromeProfile(localMatches[0], appearedHwnd);
             }
-            audit("Skydive opened Chrome profile directory");
-            Trace.Record("open profile dir", sw.ElapsedMilliseconds, launched);
             return launched;
+        }
+
+        // Check active window override before launching or falling back (keeps unit-test window hooks isolated).
+        if (ReadForeground != null && localMatches.Count <= 1)
+        {
+            nint activeHwnd = InputDriver.ResolveTargetWindow();
+            if (activeHwnd != 0)
+            {
+                var snap = await UiInspector.CaptureAsync(activeHwnd, ct).ConfigureAwait(false);
+                if (!snap.IsSensitive &&
+                    await ResolveChromePickerSnapshotAsync(snap, activeHwnd, query, sw, ct).ConfigureAwait(false) is { } hookedReply)
+                    return hookedReply;
+            }
+        }
+
+        if (localMatches.Count > 1)
+        {
+            Trace.Record("open profile ambiguous", sw.ElapsedMilliseconds, $"matched {localMatches.Count}");
+            return SetChromeLocalClarification(localMatches, query);
         }
 
         // Fallback: open Chrome so the profile picker shows up, then wait briefly and select cleanly.
@@ -2208,22 +2826,9 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         if (hwnd != 0)
         {
             var snap = await UiInspector.CaptureAsync(hwnd, ct).ConfigureAwait(false);
-            if (!snap.IsSensitive)
-            {
-                var profileBtn = FindChromeProfileTarget(snap, query);
-                if (profileBtn != null)
-                {
-                    activeClarification = null;
-                    await ClickScreenTargetAsync(hwnd, profileBtn, "left", ct, snap).ConfigureAwait(false);
-                    return $"Opened {StripProfileLabel(profileBtn.Label)} profile.";
-                }
-                var profiles = GetChromeProfileTargets(snap);
-                if (profiles.Count > 0)
-                {
-                    SetChromeClarification(hwnd, profiles);
-                    return ProfileHint(profiles);
-                }
-            }
+            if (!snap.IsSensitive &&
+                await ResolveChromePickerSnapshotAsync(snap, hwnd, query, sw, ct).ConfigureAwait(false) is { } fallbackReply)
+                return fallbackReply;
         }
         return ProfileHint([]);
     }
@@ -2243,22 +2848,11 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             @"^(?:with|to|for|on|in|from)\s+", "",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant).Trim();
 
-        var profileBtn = FindChromeProfileTarget(snap, prefs.Skydive.CorrectName(clean))
-            ?? (stripped != clean ? FindChromeProfileTarget(snap, prefs.Skydive.CorrectName(stripped)) : null);
-        if (profileBtn != null)
+        if (GetChromeProfileTargets(snap).Count > 0)
         {
-            activeClarification = null;
-            await ClickScreenTargetAsync(hwnd, profileBtn, "left", ct, snap).ConfigureAwait(false);
-            return profileBtn.Label.StartsWith("Open ", StringComparison.OrdinalIgnoreCase)
-                ? $"Opened {StripProfileLabel(profileBtn.Label)} profile."
-                : $"Opened {profileBtn.Label}.";
-        }
-
-        var profiles = GetChromeProfileTargets(snap);
-        if (profiles.Count > 0)
-        {
-            SetChromeClarification(hwnd, profiles);
-            return ProfileHint(profiles);
+            string profileQuery = prefs.Skydive.CorrectName(stripped.Length > 0 ? stripped : clean);
+            if (await ResolveChromePickerSnapshotAsync(snap, hwnd, profileQuery, null, ct).ConfigureAwait(false) is { } pickerReply)
+                return pickerReply;
         }
 
         var visible = UiInspector.FindActionTarget(snap, clean, true)
@@ -2269,23 +2863,87 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             audit("Skydive visible app selected");
             return $"Opened {visible.Label}.";
         }
+
+        // If a named query like "open Santhosh" failed AppCatalog because Chrome picker wasn't foreground, check Chrome Local State profiles.
+        string localCandidate = prefs.Skydive.CorrectName(stripped.Length > 0 ? stripped : clean);
+        if (ChoiceIndex(localCandidate) < 0 && ChromeProfiles.FindMatchingProfiles(localCandidate, ChromeLocalStatePath).Count > 0)
+            return await OpenChromeProfileAsync(localCandidate, ct).ConfigureAwait(false);
+
         return null;
     }
 
-    private static string ProfileHint(IReadOnlyList<ScreenTarget> profiles) => profiles.Count == 0
-        ? "Open the Chrome profile picker, then say the full profile name."
-        : "Say the Chrome profile name (or number). I can see " +
-            string.Join(", ", profiles.Select(p => StripProfileLabel(p.Label)).Distinct(StringComparer.OrdinalIgnoreCase).Take(8)) + ".";
+    private static string ProfileHint(IReadOnlyList<ScreenTarget> profiles) =>
+        ProfileHint(profiles.Select(p => StripProfileLabel(p.Label)).ToArray());
+
+    private static string ProfileHint(IReadOnlyList<string> rawNames, string? matchedQuery = null)
+    {
+        if (rawNames.Count == 0)
+            return "Open the Chrome profile picker, then say the full profile name.";
+
+        var formatted = FormatNumberedChromeProfiles(rawNames);
+        const int maxShown = 10;
+        string list = string.Join(", ", formatted.Take(maxShown));
+        if (formatted.Count > maxShown) list += $", and {formatted.Count - maxShown} more";
+        if (!string.IsNullOrWhiteSpace(matchedQuery))
+        {
+            string range = formatted.Count == 2 ? "1 or 2" : $"1 to {formatted.Count}";
+            return $"Multiple Chrome profiles match “{matchedQuery}”. Say {range}: {list}.";
+        }
+        return $"Say the Chrome profile number (or name): {list}.";
+    }
+
+    internal static IReadOnlyList<string> FormatNumberedChromeProfiles(IReadOnlyList<string> rawNames)
+    {
+        if (rawNames.Count == 0) return [];
+        var totals = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in rawNames)
+            totals[name] = totals.GetValueOrDefault(name) + 1;
+
+        var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var result = new string[rawNames.Count];
+        for (int i = 0; i < rawNames.Count; i++)
+        {
+            string name = rawNames[i];
+            int count = totals[name];
+            if (count > 1)
+            {
+                int occ = seen.GetValueOrDefault(name) + 1;
+                seen[name] = occ;
+                result[i] = $"{i + 1}. {name} (#{occ})";
+            }
+            else
+            {
+                result[i] = $"{i + 1}. {name}";
+            }
+        }
+        return result;
+    }
 
     internal static IReadOnlyList<ScreenTarget> GetChromeProfileTargets(ScreenSnapshot snap)
     {
         if (snap.IsSensitive || snap.Controls.Count == 0 || !snap.ProcessName.Equals("chrome", StringComparison.OrdinalIgnoreCase)) return [];
-        return snap.Controls
+        var raw = snap.Controls
             .Where(c => c.Role == "Button" &&
                 ((c.Label.StartsWith("Open ", StringComparison.OrdinalIgnoreCase) &&
                   c.Label.EndsWith(" profile", StringComparison.OrdinalIgnoreCase)) ||
                  c.Label.Equals("Guest mode", StringComparison.OrdinalIgnoreCase)))
             .ToArray();
+        if (raw.Length <= 1) return raw;
+
+        var deduped = new List<ScreenTarget>(raw.Length);
+        foreach (var item in raw)
+        {
+            string label = StripProfileLabel(item.Label);
+            bool duplicateNode = item.Bounds is { Width: > 0, Height: > 0 } && deduped.Any(existing =>
+                existing.Bounds is { Width: > 0, Height: > 0 } &&
+                StripProfileLabel(existing.Label).Equals(label, StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs(existing.Bounds.X - item.Bounds.X) <= 12 &&
+                Math.Abs(existing.Bounds.Y - item.Bounds.Y) <= 12 &&
+                Math.Abs(existing.Bounds.Width - item.Bounds.Width) <= 12 &&
+                Math.Abs(existing.Bounds.Height - item.Bounds.Height) <= 12);
+            if (!duplicateNode) deduped.Add(item);
+        }
+        return deduped;
     }
 
     internal static string StripProfileLabel(string buttonLabel)
@@ -2298,11 +2956,17 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
         return label;
     }
 
-    internal static ScreenTarget? FindChromeProfileTarget(ScreenSnapshot snap, string? requestedProfile)
+    internal static IReadOnlyList<ScreenTarget> FindChromeProfileTargets(ScreenSnapshot snap, string? requestedProfile)
     {
         var profiles = GetChromeProfileTargets(snap);
-        if (profiles.Count == 0) return null;
-        return ChromeProfiles.SelectUniqueCandidate(profiles, p => StripProfileLabel(p.Label), requestedProfile);
+        if (profiles.Count == 0) return [];
+        return ChromeProfiles.FindMatchingCandidates(profiles, p => StripProfileLabel(p.Label), requestedProfile);
+    }
+
+    internal static ScreenTarget? FindChromeProfileTarget(ScreenSnapshot snap, string? requestedProfile)
+    {
+        var matches = FindChromeProfileTargets(snap, requestedProfile);
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     private void SetState(SkydiveState next, string statusText)

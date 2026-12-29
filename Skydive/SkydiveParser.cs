@@ -23,10 +23,12 @@ internal static class SkydiveParser
     internal static SkydiveAction? Parse(string rawUtterance, bool inDictationMode, bool hasPendingConfirmation)
     {
         if (string.IsNullOrWhiteSpace(rawUtterance)) return null;
-        string raw = Regex.Replace(rawUtterance.Trim(), @"\s+", " ").TrimStart(',', ';', ':', '-').Trim();
+        string rawTrimmed = rawUtterance.Trim();
+        string raw = Regex.Replace(rawTrimmed, @"\s+", " ").TrimStart(',', ';', ':', '-').Trim();
+        string rawPrefixStripped = StripPrefix(rawTrimmed).TrimStart(',', ';', ':', '-').Trim();
         string clean = inDictationMode
             ? StripPrefix(raw)
-            : SkydiveTanglish.StripConversationalFillers(SkydivePhonetics.NormalizeTranscript(StripPrefix(raw)))
+            : SkydiveTanglish.StripConversationalFillers(SkydivePhonetics.NormalizeTranscriptPreservingPayload(StripPrefix(raw)))
                 .TrimStart(',', ';', ':', '-').Trim();
         string lower = clean.TrimEnd('.', '!', '?').Trim().ToLowerInvariant();
 
@@ -55,8 +57,13 @@ internal static class SkydiveParser
                 return new SkydiveAction(SkydiveIntent.KeyAction, Target: "backspace");
             if (lower is "undo that")
                 return new SkydiveAction(SkydiveIntent.KeyAction, Target: "undo");
-            return new SkydiveAction(SkydiveIntent.TypeText, Text: raw);
+            return new SkydiveAction(SkydiveIntent.TypeText, Text: rawPrefixStripped.Length > 0 ? rawPrefixStripped : rawTrimmed);
         }
+
+        // Preserve literal text verbatim (case, punctuation, emojis, URLs, internal whitespace) for typing commands.
+        var rawTypeDirect = Regex.Match(rawPrefixStripped, @"^(?:(?:type|dictate|write)(?:\s+pannu)?|ezhuthu)\s+(?<text>.+)$", Opt);
+        if (rawTypeDirect.Success && !IsEmailOrMessageLead(rawTypeDirect.Groups["text"].Value))
+            return new SkydiveAction(SkydiveIntent.TypeText, Text: rawTypeDirect.Groups["text"].Value);
 
         if (Regex.IsMatch(lower, @"^(?:start|enable|enter|turn on)\s+(?:dictation|voice typing)(?:\s+mode)?$|^dictation mode$", Opt))
             return new SkydiveAction(SkydiveIntent.StartDictation);
@@ -68,8 +75,11 @@ internal static class SkydiveParser
         if (Regex.IsMatch(lower, @"^(?:login|log in|sign in)(?:\s+to\s+(?:my\s+)?(?:id|account))?$", Opt))
             return new SkydiveAction(SkydiveIntent.SignInHelper);
 
+        if (Regex.IsMatch(lower, @"^(?:(?:open|go to|select|pick|choose|use|switch to|enter)\s+)?(?:the\s+)?guest\s+mode(?:\s+(?:on|in)\s+chrome)?[.!?]?$", Opt))
+            return new SkydiveAction(SkydiveIntent.SignInHelper, Target: "Chrome", Text: "Guest mode");
+
         var profileMatch = Regex.Match(clean,
-            @"^(?:(?:open|go to|select|pick|choose|use|switch to|login to|log in to|sign in to)\s+)?(?:the\s+|my\s+)?(?<profile>.+?)\s+(?:profile|account|profyle|propile|propine|profying|pro\s+file|pro\s+fine)(?:\s+(?:on|in)\s+chrome)?[.!?]?$", Opt);
+            @"^(?:(?:open|go to|select|pick|choose|use|switch to|login to|log in to|sign in to)\s+)?(?:the\s+|my\s+)?(?<profile>.+?)(?:\s+(?:chrome|google\s+chrome|browser))?\s+(?:profile|account|profyle|propile|propine|profying|pro\s+file|pro\s+fine)(?:\s+(?:on|in)\s+chrome)?[.!?]?$", Opt);
         if (profileMatch.Success)
         {
             string profileName = profileMatch.Groups["profile"].Value.Trim();
@@ -103,20 +113,36 @@ internal static class SkydiveParser
         if (TryParseEmail(clean, out var emailAction))
             return emailAction;
 
-        // Voice typing single utterance
+        // Voice typing single utterance (fallback if preceded by filler removed in clean)
         var typeMatch = Regex.Match(clean, @"^(?:type|dictate|write)\s+(?<text>.+)$", Opt);
         if (typeMatch.Success && !IsEmailOrMessageLead(typeMatch.Groups["text"].Value))
-            return new SkydiveAction(SkydiveIntent.TypeText, Text: typeMatch.Groups["text"].Value.Trim());
+            return new SkydiveAction(SkydiveIntent.TypeText, Text: typeMatch.Groups["text"].Value);
+
+        // Browser navigation, tabs, find-in-page, and search result opening
+        if (TryParseBrowserControl(clean, lower, out var browserAction))
+            return browserAction;
+
+        // Window controls (minimize, maximize, restore, snap)
+        if (TryParseWindowControl(clean, lower, out var winAction))
+            return winAction;
+
+        // Visual screen numbering, overlays (arrows/circles/boxes), and UIA text read
+        if (TryParseScreenAnnotate(clean, lower, out var overlayAction))
+            return overlayAction;
 
         // Key / shortcut actions
         if (TryParseKeyAction(lower, out var keyAction))
             return keyAction;
 
-        // Scroll
-        if (Regex.IsMatch(lower, @"^scroll\s+down(?:\s+(?:a lot|more|page))?$", Opt))
+        // Scroll (vertical & horizontal)
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?scroll\s+down(?:\s+(?:a lot|more|page))?$", Opt))
             return new SkydiveAction(SkydiveIntent.Scroll, Amount: lower.Contains("lot") || lower.Contains("page") ? -720 : -360);
-        if (Regex.IsMatch(lower, @"^scroll\s+up(?:\s+(?:a lot|more|page))?$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?scroll\s+up(?:\s+(?:a lot|more|page))?$", Opt))
             return new SkydiveAction(SkydiveIntent.Scroll, Amount: lower.Contains("lot") || lower.Contains("page") ? 720 : 360);
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?scroll\s+left(?:\s+(?:a lot|more))?$", Opt))
+            return new SkydiveAction(SkydiveIntent.Scroll, Target: "left", Amount: lower.Contains("lot") ? -720 : -360);
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?scroll\s+right(?:\s+(?:a lot|more))?$", Opt))
+            return new SkydiveAction(SkydiveIntent.Scroll, Target: "right", Amount: lower.Contains("lot") ? 720 : 360);
 
         // Click UI element
         var clickMatch = Regex.Match(clean, @"^(?<mode>double\s+click|right\s+click|click|tap|press)\s+(?:on\s+)?(?:(?:the|this|that)\s+)?(?<target>.+?)(?:\s+button)?[.!?]?$", Opt);
@@ -139,12 +165,14 @@ internal static class SkydiveParser
 
         // User-scoped file search/listing (respects OS ACLs & excludes system paths)
         var fileFind = Regex.Match(clean,
-            @"^(?:(?:find|search|look for|list|show)\s+(?:files\s+(?:named|matching|called)\s+|(?<q>.+?)\s+)?in\s+(?:my\s+)?(?<folder>downloads|documents|desktop)(?:\s+folder)?|search\s+(?:my\s+)?(?<folder>downloads|documents|desktop)(?:\s+folder)?\s+for\s+(?<q>.+?))[.!?]?$",
+            @"^(?:(?:find|search|look for|list|show)\s+(?:files?\s+(?:named|matching|called|for)\s+|(?<q>.+?)\s+)?in\s+(?:my\s+)?(?<folder>downloads|documents|desktop|pictures|videos)(?:\s+folder)?|search\s+(?:my\s+)?(?<folder>downloads|documents|desktop|pictures|videos)(?:\s+folder)?\s+for\s+(?<q>.+?)|(?:find|search|look for|list|show)\s+(?:my\s+)?(?:(?<ftype>files?|pdfs?|documents?|folders?)\s+(?:named|matching|called|for)\s+(?<q>.+?)|(?:(?<q>.+?)\s+)?(?<ftype>files?|pdfs?|documents?|folders?))(?:\s+(?:on|in)\s+(?:my\s+|this\s+)?pc)?|(?:find|search|look for)\s+(?:my\s+)?(?<q>.+?)\s+(?:on|in)\s+(?:my\s+|this\s+)?pc)[.!?]?$",
             Opt);
         if (fileFind.Success)
         {
-            string folder = CultureTitle(fileFind.Groups["folder"].Value.Trim());
-            string query = Regex.Replace(fileFind.Groups["q"].Value.Trim(), @"^(?:for|all|the|files?)\s*$", "", Opt).Trim();
+            string rawFolder = fileFind.Groups["folder"].Value.Trim();
+            string folder = rawFolder.Length > 0 ? CultureTitle(rawFolder) : "All";
+            string query = Regex.Replace(fileFind.Groups["q"].Value.Trim(), @"^(?:for|all|the|named|called|matching|files?)\s+", "", Opt);
+            query = Regex.Replace(query, @"^(?:for|all|the|files?)$", "", Opt).Trim();
             return new SkydiveAction(SkydiveIntent.FindFiles, Target: folder, Text: query);
         }
 
@@ -159,7 +187,7 @@ internal static class SkydiveParser
         }
 
         // Screen explanation
-        if (Regex.IsMatch(lower, @"^(?:what(?:'s| is) on (?:my |the )?screen|read (?:my |the )?screen|explain (?:this|the) (?:error|screen)|what do you see)$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:find out )?(?:what(?:'s| is) on (?:my |the )?screen|read (?:my |the )?screen|explain (?:this|the) (?:error|screen)|what do you see)$", Opt))
             return new SkydiveAction(SkydiveIntent.ExplainScreen, Text: clean.TrimEnd('.', '!', '?'));
 
         // Media playback & song navigation (checked BEFORE SwitchWindow so "go to next song" doesn't try to open an app)
@@ -193,10 +221,9 @@ internal static class SkydiveParser
         if (switchMatch.Success)
             return new SkydiveAction(SkydiveIntent.SwitchWindow, Target: AppCatalog.NormalizeAppAlias(switchMatch.Groups["app"].Value));
 
-        // Web search
-        var searchMatch = Regex.Match(clean, @"^(?:search\s+(?:google\s+)?for|google(?:\s+search)?|look up)\s+(?<q>.+?)[.!?]?$", Opt);
-        if (searchMatch.Success)
-            return new SkydiveAction(SkydiveIntent.WebSearch, Text: searchMatch.Groups["q"].Value.Trim());
+        // Web / browser / YouTube / Google search & generic "find <query>"
+        if (TryParseWebSearch(clean, out var webSearchAction))
+            return webSearchAction;
 
         // Media pause / stop before generic CloseApp
         if (Regex.IsMatch(lower, @"^resume\s+(?:(?:the|this|that|my)\s+)?(?:spotify|music|song|audio|video|media)$", Opt))
@@ -207,11 +234,22 @@ internal static class SkydiveParser
         if (closeMatch.Success && BuildCloseAction(closeMatch.Groups["app"].Value) is { } closeAction)
             return closeAction;
 
+        // Folders & documents (user-scoped safe folders and files)
+        if (TryParseFileAction(clean, lower, out var fileOpenAction))
+            return fileOpenAction;
+
+        // Direct URL / website navigation ("open github.com", "visit wikipedia.org", "open youtube website")
+        if (TryParseOpenUrl(clean, out var urlAction))
+            return urlAction;
+
         // Open app or site
         var openMatch = Regex.Match(clean, @"^(?:open|launch|start)(?:[,\s]+up)?[,\s]+(?<app>.+?)[.!?]?$", Opt);
         if (openMatch.Success)
         {
-            string target = AppCatalog.NormalizeAppAlias(openMatch.Groups["app"].Value);
+            string rawApp = openMatch.Groups["app"].Value.Trim();
+            if (BrowserControlService.LooksLikeUrl(rawApp) && BrowserControlService.ResolveKnownWebsiteUrl(rawApp) is { } url)
+                return new SkydiveAction(SkydiveIntent.OpenUrl, Target: url);
+            string target = AppCatalog.NormalizeAppAlias(rawApp);
             if (target.Equals("whatsapp", StringComparison.OrdinalIgnoreCase))
                 return new SkydiveAction(SkydiveIntent.WhatsAppOpen);
             return new SkydiveAction(SkydiveIntent.OpenApp, Target: target);
@@ -223,15 +261,42 @@ internal static class SkydiveParser
     internal static IReadOnlyList<SkydiveAction>? TryParseMultiStep(string utterance, bool dictationMode, bool expectingConfirm)
     {
         if (dictationMode || expectingConfirm || string.IsNullOrWhiteSpace(utterance)) return null;
-        string normalized = SkydivePhonetics.NormalizeTranscript(utterance);
+        string rawTrimmed = utterance.Trim();
+        string strippedRaw = StripPrefix(rawTrimmed).TrimStart(',', ';', ':', '-').Trim();
+
+        // Keep literal text untouched if command ends with an explicit typing directive ("Notepad la type pannu ...")
+        var tanglishAppType = Regex.Match(strippedRaw,
+            @"^(?<app>.+?)\s+la\s+(?:type\s+pannu|ezhuthu)\s+(?<text>.+)$", Opt);
+        if (tanglishAppType.Success)
+        {
+            string app = AppCatalog.NormalizeAppAlias(tanglishAppType.Groups["app"].Value);
+            string literal = tanglishAppType.Groups["text"].Value;
+            if (app.Length > 0 && literal.Length > 0)
+                return [new SkydiveAction(SkydiveIntent.SwitchWindow, Target: app), new SkydiveAction(SkydiveIntent.TypeText, Text: literal)];
+        }
+        var tanglishAppTypeEnd = Regex.Match(strippedRaw,
+            @"^(?<app>.+?)\s+la\s+(?<text>.+?)\s+(?:type\s+pannu|ezhuthu)[.!?]?$", Opt);
+        if (tanglishAppTypeEnd.Success)
+        {
+            string app = AppCatalog.NormalizeAppAlias(tanglishAppTypeEnd.Groups["app"].Value);
+            string literal = tanglishAppTypeEnd.Groups["text"].Value;
+            if (app.Length > 0 && literal.Length > 0)
+                return [new SkydiveAction(SkydiveIntent.SwitchWindow, Target: app), new SkydiveAction(SkydiveIntent.TypeText, Text: literal)];
+        }
+
+        // Preserve single outbound typing, messaging, search, AI, or screen-explanation sentences whole.
+        if (Regex.IsMatch(strippedRaw, @"^(?:(?:type|dictate|write)(?:\s+pannu)?|ezhuthu)\s+", Opt))
+            return null;
+
+        string normalized = SkydivePhonetics.NormalizeTranscriptPreservingPayload(utterance);
         string clean = StripPrefix(normalized).Trim();
         if (clean.Length == 0) return null;
 
-        // Preserve single outbound messaging, search, AI, or screen-explanation sentences whole.
         if (TryParseWhatsApp(clean, clean.ToLowerInvariant(), out _) ||
             TryParseEmail(clean, out _) ||
             TryParseAiBridge(clean, out _) ||
-            Regex.IsMatch(clean, @"^(?:search\s+(?:google\s+)?for|google(?:\s+search)?|look up|what(?:'s| is) on (?:my |the )?screen|read (?:my |the )?screen|explain)\b", Opt))
+            TryParseWebSearch(clean, out _) ||
+            Regex.IsMatch(clean, @"^(?:what(?:'s| is) on (?:my |the )?screen|read (?:my |the )?screen|explain)\b", Opt))
             return null;
 
         if (!clean.Contains(',') && !clean.Contains(';') &&
@@ -244,7 +309,7 @@ internal static class SkydiveParser
             .ToList();
 
         var clauses = new List<string>(rough.Count + 2);
-        const string verbLead = @"^(?:open|launch|start|close|quit|exit|switch|go\s+to|focus|click|double\s+click|right\s+click|tap|press|type|write|dictate|scroll|play|pause|resume|next|previous|prev|skip|mute|volume|save|copy|paste|cut|undo|select\s+all|enter|tab|escape|backspace|login|log\s+in|sign\s+in)\b";
+        const string verbLead = @"^(?:open|launch|start|close|quit|exit|switch|go\s+to|focus|click|double\s+click|right\s+click|tap|press|type|write|dictate|scroll|play|pause|resume|next|previous|prev|skip|mute|volume|save|copy|paste|cut|undo|select\s+all|enter|tab|escape|backspace|login|log\s+in|sign\s+in|search|google|find|visit|minimize|maximize|refresh|reload|back|forward)\b";
         foreach (string part in rough)
         {
             var segments = new List<string> { part };
@@ -574,14 +639,278 @@ internal static class SkydiveParser
         if (!m.Success) return false;
 
         string rawTab = m.Groups["tab"].Value.Trim();
-        rawTab = Regex.Replace(rawTab, @"^(?:(?:the|this|that|my|your|our|a|an|indha|andha)\s+)+", "", Opt).Trim();
+        rawTab = Regex.Replace(rawTab, @"^(?:(?:the|this|that|my|your|our|a|an|intha|indha|andha)\s+)+", "", Opt).Trim();
         rawTab = Regex.Replace(rawTab, @"\s+browser$", "", Opt).Trim();
-        if (rawTab.Length > 0 && rawTab.ToLowerInvariant() is not ("the" or "this" or "that" or "my" or "your" or "current" or "active" or "focused" or "open" or "browser" or "current browser" or "active browser"))
+        if (rawTab.Length > 0 && rawTab.ToLowerInvariant() is not ("the" or "this" or "that" or "my" or "your" or "intha" or "indha" or "andha" or "current" or "active" or "focused" or "open" or "browser" or "current browser" or "active browser"))
             tabQuery = rawTab;
 
         string rawApp = m.Groups["app"].Value.Trim();
         if (rawApp.Length > 0)
             appFilter = AppCatalog.NormalizeAppAlias(rawApp);
         return true;
+    }
+
+    internal static bool TryParseWebSearch(string clean, out SkydiveAction? action)
+    {
+        action = null;
+        string body = clean.Trim().TrimEnd('.', '!', '?').Trim();
+        if (body.Length == 0) return false;
+
+        string target = "";
+        string provider = "";
+        string query = "";
+
+        // Generalized prefix handling for search, google, bing, youtube, github, wikipedia, look up, find
+        var prefix = Regex.Match(body,
+            @"^(?:(?:search|look)(?:\s+(?:the\s+)?(?:web|internet))?(?:\s+(?:on|in|inside|via|using)\s+(?<engPrefix>google|chrome|google\s+chrome|edge|microsoft\s+edge|browser|the\s+browser|youtube|github|wikipedia|amazon|flipkart|bing|duckduckgo|web|internet|[a-z0-9-]+\.[a-z]{2,}))?(?:\s+(?:for|about))?|google(?:\s+search)?(?:\s+(?:for|about))?|bing(?:\s+search)?(?:\s+(?:for|about))?|duckduckgo(?:\s+search)?(?:\s+(?:for|about))?|youtube\s+search(?:\s+(?:for|about))?|github\s+search(?:\s+(?:for|about))?|wikipedia\s+search(?:\s+(?:for|about))?|look\s+up|find(?:\s+out)?(?:\s+(?:about|for))?)\s+(?<rest>.+)$",
+            Opt);
+        if (!prefix.Success) return false;
+
+        string engPrefix = prefix.Groups["engPrefix"].Value.Trim();
+        ApplySearchEngineQualifier(engPrefix, ref target, ref provider);
+
+        query = prefix.Groups["rest"].Value.Trim();
+
+        // Support "search google for <q>", "search youtube for <q>", "search github for <q>", "search <site> for <q>", "google for <q>"
+        if (engPrefix.Length == 0)
+        {
+            var namedFor = Regex.Match(query,
+                @"^(?<prep>on|in|inside)\s+(?<e>google|youtube|github|wikipedia|bing|duckduckgo|amazon|flipkart|chrome|google\s+chrome|edge|microsoft\s+edge|browser|the\s+browser|[a-z0-9-]+\.[a-z]{2,})\s+(?:(?:for|about)\s+)?(?<q>.+)$|^(?<e>google|youtube|github|wikipedia|bing|duckduckgo|amazon|flipkart|chrome|google\s+chrome|edge|microsoft\s+edge|[a-z0-9-]+\.[a-z]{2,})\s+(?:for|about)\s+(?<q>.+)$",
+                Opt);
+            if (namedFor.Success)
+            {
+                string e = namedFor.Groups["e"].Value.Trim();
+                ApplySearchEngineQualifier(e, ref target, ref provider);
+                query = namedFor.Groups["q"].Value.Trim();
+            }
+        }
+
+        // Trailing qualifier: "... in chrome", "... on youtube", "... inside github", "... on flipkart.com", "... online"
+        var tail = Regex.Match(query,
+            @"^(?<q>.+?)\s+(?:(?:on|in|inside|using|with|via)\s+(?:(?:the|my)\s+)?(?<e>chrome|google\s+chrome|edge|microsoft\s+edge|browser|google|youtube|github|wikipedia|amazon|flipkart|bing|duckduckgo|web|internet|[a-z0-9-]+\.[a-z]{2,})|online)$",
+            Opt);
+        if (tail.Success)
+        {
+            ApplySearchEngineQualifier(tail.Groups["e"].Value.Trim(), ref target, ref provider);
+            query = tail.Groups["q"].Value.Trim();
+        }
+
+        // Generalized filler stripping ("find a website about satellite technology" -> "satellite technology")
+        query = Regex.Replace(query,
+            @"^(?:(?:for|about)\s+|(?:(?:a|an|the|some)\s+)?(?:web\s*sites?|web\s*pages?|sites?|pages?|articles?|info(?:rmation)?|videos?)\s+(?:about|on|for)\s+)",
+            "", Opt).Trim();
+        query = Regex.Replace(query, @"^(?:for|about)\s+", "", Opt).Trim();
+
+        if (query.Length == 0 || query.ToLowerInvariant() is "chrome" or "google" or "youtube" or "github" or "browser" or "online")
+            return false;
+
+        action = new SkydiveAction(SkydiveIntent.WebSearch, Target: target, Text: query, Provider: provider);
+        return true;
+    }
+
+    private static void ApplySearchEngineQualifier(string rawEngine, ref string target, ref string provider)
+    {
+        if (string.IsNullOrWhiteSpace(rawEngine)) return;
+        string e = rawEngine.Trim().ToLowerInvariant();
+        if (e is "chrome" or "google chrome") provider = "Chrome";
+        else if (e is "edge" or "microsoft edge") provider = "Microsoft Edge";
+        else if (e is "youtube") target = "YouTube";
+        else if (e is "github") target = "GitHub";
+        else if (e is "wikipedia") target = "Wikipedia";
+        else if (e is "bing") target = "Bing";
+        else if (e is "duckduckgo") target = "DuckDuckGo";
+        else if (e is "amazon") target = "Amazon";
+        else if (e is "flipkart") target = "Flipkart";
+        else if (e.Contains('.')) target = e;
+    }
+
+    private static bool TryParseBrowserControl(string clean, string lower, out SkydiveAction? action)
+    {
+        action = null;
+        if (Regex.IsMatch(lower, @"^(?:go\s+back|back|browser\s+back|previous\s+page)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "back");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:go\s+forward|forward|browser\s+forward|next\s+page)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "forward");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:refresh|reload)(?:\s+(?:the\s+|this\s+)?(?:page|tab|browser))?$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "refresh");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:next\s+tab|switch\s+(?:to\s+)?next\s+tab)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "next_tab");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:previous\s+tab|prev\s+tab|switch\s+(?:to\s+)?previous\s+tab)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "prev_tab");
+            return true;
+        }
+        var switchTab = Regex.Match(clean, @"^(?:switch\s+to|go\s+to|open|show|select)\s+(?:the\s+)?(?<tab>.+?)\s+tab[.!?]?$", Opt);
+        if (switchTab.Success)
+        {
+            string tabName = switchTab.Groups["tab"].Value.Trim();
+            if (tabName.Length > 0 && tabName.ToLowerInvariant() is not ("new" or "next" or "previous" or "prev"))
+            {
+                action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "switch_tab", Text: tabName);
+                return true;
+            }
+        }
+        var findPage = Regex.Match(clean, @"^(?:find|search)\s+(?:(?:on|in)\s+(?:the\s+|this\s+)?page\s+(?:for\s+)?|text\s+(?:on\s+page\s+)?)(?<q>.+?)[.!?]?$|^(?:find|search)\s+(?<q>.+?)\s+(?:on|in)\s+(?:the\s+|this\s+)?page[.!?]?$", Opt);
+        if (findPage.Success)
+        {
+            string q = findPage.Groups["q"].Value.Trim();
+            if (q.Length > 0)
+            {
+                action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "find_in_page", Text: q);
+                return true;
+            }
+        }
+        if (Regex.IsMatch(lower, @"^(?:list|show|read)\s+(?:the\s+)?(?:search\s+)?results$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "list_results");
+            return true;
+        }
+        var openRes = Regex.Match(lower,
+            @"^(?:open|click|select|choose|pick)\s+(?:the\s+)?(?<ord>first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th|ninth|9th|tenth|10th|\d{1,2})\s+(?:search\s+)?(?:result|link)|^(?:open|click)\s+(?:search\s+)?(?:result|link)\s+(?<ord>\d{1,2}|first|second|third|fourth|fifth)$",
+            Opt);
+        if (openRes.Success)
+        {
+            int idx = SkydiveOrchestrator.ChoiceIndex(openRes.Groups["ord"].Value);
+            if (idx >= 0)
+            {
+                action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "open_result", Amount: idx + 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool TryParseWindowControl(string clean, string lower, out SkydiveAction? action)
+    {
+        action = null;
+        if (Regex.IsMatch(lower, @"^restore(?:\s+(?:the\s+|this\s+)?window)?$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.WindowControl, Target: "restore");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^snap\s+(?:window\s+)?left$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.WindowControl, Target: "snap_left");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^snap\s+(?:window\s+)?right$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.WindowControl, Target: "snap_right");
+            return true;
+        }
+        var minMatch = Regex.Match(clean, @"^minimi[sz]e(?:\s+(?:(?:the|this|active|current)\s+)?(?<app>.*?)(?:\s+window)?)?$", Opt);
+        if (minMatch.Success)
+        {
+            string app = minMatch.Groups["app"].Value.Trim();
+            if (app.Equals("window", StringComparison.OrdinalIgnoreCase)) app = "";
+            action = new SkydiveAction(SkydiveIntent.WindowControl, Target: "minimize", Text: app.Length > 0 ? AppCatalog.NormalizeAppAlias(app) : "");
+            return true;
+        }
+        var maxMatch = Regex.Match(clean, @"^maximi[sz]e(?:\s+(?:(?:the|this|active|current)\s+)?(?<app>.*?)(?:\s+window)?)?$", Opt);
+        if (maxMatch.Success)
+        {
+            string app = maxMatch.Groups["app"].Value.Trim();
+            if (app.Equals("window", StringComparison.OrdinalIgnoreCase)) app = "";
+            action = new SkydiveAction(SkydiveIntent.WindowControl, Target: "maximize", Text: app.Length > 0 ? AppCatalog.NormalizeAppAlias(app) : "");
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseScreenAnnotate(string clean, string lower, out SkydiveAction? action)
+    {
+        action = null;
+        if (Regex.IsMatch(lower, @"^(?:show|display)\s+(?:screen\s+)?numbers$|^number\s+(?:the\s+)?(?:elements|buttons|controls|screen)$|^label\s+elements$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: "numbers");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:clear|hide)\s+(?:the\s+)?(?:highlights?|overlay|annotations?|numbers|circles?|arrows?|boxes?)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: "clear");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^read\s+(?:accessible|visible)\s+(?:screen\s+)?(?:text|content)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: "read_screen");
+            return true;
+        }
+        var arrowMatch = Regex.Match(clean, @"^(?:draw\s+(?:an?\s+)?arrow\s+to|point\s+(?:an?\s+)?arrow\s+(?:at|to))\s+(?:the\s+)?(?<t>.+?)[.!?]?$", Opt);
+        if (arrowMatch.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: "arrow", Text: arrowMatch.Groups["t"].Value.Trim());
+            return true;
+        }
+        var circleMatch = Regex.Match(clean, @"^(?:draw\s+(?:a\s+)?circle\s+around|circle)\s+(?:the\s+)?(?<t>.+?)[.!?]?$", Opt);
+        if (circleMatch.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: "circle", Text: circleMatch.Groups["t"].Value.Trim());
+            return true;
+        }
+        var boxMatch = Regex.Match(clean, @"^(?:draw\s+(?:a\s+)?(?:highlight\s+)?box\s+around|box\s+around)\s+(?:the\s+)?(?<t>.+?)[.!?]?$", Opt);
+        if (boxMatch.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: "box", Text: boxMatch.Groups["t"].Value.Trim());
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseFileAction(string clean, string lower, out SkydiveAction? action)
+    {
+        action = null;
+        var folderOpen = Regex.Match(lower,
+            @"^(?:open|show|go to)\s+(?:my\s+)?(?<f>downloads|documents|desktop|pictures|videos)(?:\s+folder)?$", Opt);
+        if (folderOpen.Success)
+        {
+            action = new SkydiveAction(SkydiveIntent.FileAction, Target: "open_folder", Text: CultureTitle(folderOpen.Groups["f"].Value));
+            return true;
+        }
+        var docOpen = Regex.Match(clean,
+            @"^open\s+(?:(?:the|my)\s+)?(?:(?:document|file|pdf)\s+(?<doc>.+?)|(?<doc>[^\s]+?\.(?:pdf|txt|md|csv|json|log)))(?:\s+file)?[.!?]?$",
+            Opt);
+        if (docOpen.Success)
+        {
+            string doc = docOpen.Groups["doc"].Value.Trim();
+            if (doc.Length > 0 && !doc.Contains("://", StringComparison.Ordinal))
+            {
+                action = new SkydiveAction(SkydiveIntent.FileAction, Target: "open_document", Text: doc);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool TryParseOpenUrl(string clean, out SkydiveAction? action)
+    {
+        action = null;
+        var m = Regex.Match(clean, @"^(?:open|visit|go to|navigate to|browse(?:\s+to)?)\s+(?<site>.+?)(?:\s+website)?[.!?]?$", Opt);
+        if (!m.Success) return false;
+
+        string rawSite = m.Groups["site"].Value.Trim();
+        bool hasWebsiteKeyword = clean.TrimEnd('.', '!', '?').EndsWith("website", StringComparison.OrdinalIgnoreCase);
+        if (BrowserControlService.LooksLikeUrl(rawSite) && BrowserControlService.ResolveKnownWebsiteUrl(rawSite) is { } directUrl)
+        {
+            action = new SkydiveAction(SkydiveIntent.OpenUrl, Target: directUrl);
+            return true;
+        }
+        if (hasWebsiteKeyword && BrowserControlService.ResolveKnownWebsiteUrl(rawSite) is { } namedSiteUrl)
+        {
+            action = new SkydiveAction(SkydiveIntent.OpenUrl, Target: namedSiteUrl);
+            return true;
+        }
+        return false;
     }
 }

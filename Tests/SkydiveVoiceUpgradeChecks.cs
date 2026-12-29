@@ -265,6 +265,55 @@ internal static class SkydiveVoiceUpgradeChecks
             if (System.IO.File.Exists(localStateTmp)) System.IO.File.Delete(localStateTmp);
         }
 
+        // Duplicate Chrome profile cards and Local State ties must stay distinguishable by number and card target
+        var dupPickerSnap = new ScreenSnapshot(201, "chrome", "Who's using Chrome?", false, new Rectangle(0, 0, 1280, 720),
+            [
+                new ScreenTarget("Open psnacet.edu.in profile", "Button", new Rectangle(40, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open psnacet.edu.in profile", "Button", new Rectangle(180, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open rafiq profile", "Button", new Rectangle(320, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open Santhosh profile", "Button", new Rectangle(460, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open Santhosh profile", "Button", new Rectangle(462, 201, 120, 140), "UIA"), // overlapping UIA wrapper node
+                new ScreenTarget("Open Santhosh profile", "Button", new Rectangle(600, 200, 120, 140), "UIA"),
+                new ScreenTarget("Open Vengata profile", "Button", new Rectangle(740, 200, 120, 140), "UIA"),
+                new ScreenTarget("Guest mode", "Button", new Rectangle(880, 200, 120, 140), "UIA")
+            ], "", []);
+        var dedupedProfiles = SkydiveOrchestrator.GetChromeProfileTargets(dupPickerSnap);
+        var santhoshMatches = SkydiveOrchestrator.FindChromeProfileTargets(dupPickerSnap, "Santhosh");
+        var numberedAll = SkydiveOrchestrator.FormatNumberedChromeProfiles(dedupedProfiles.Select(p => SkydiveOrchestrator.StripProfileLabel(p.Label)).ToArray());
+        var resolvedCard2 = SkydiveOrchestrator.ResolveLiveChromeCardTarget(dupPickerSnap, santhoshMatches, 1);
+        Check(dedupedProfiles.Count == 7 &&
+              SkydiveOrchestrator.FindChromeProfileTarget(dupPickerSnap, "Santhosh") == null &&
+              santhoshMatches.Count == 2 &&
+              numberedAll is [
+                  "1. psnacet.edu.in (#1)",
+                  "2. psnacet.edu.in (#2)",
+                  "3. rafiq",
+                  "4. Santhosh (#1)",
+                  "5. Santhosh (#2)",
+                  "6. Vengata",
+                  "7. Guest mode"
+              ] &&
+              resolvedCard2?.Bounds.X == 600,
+            "duplicate Chrome profile cards stay deduplicated, numbered 1-to-1, and target exact card index");
+
+        var dupLocalState = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dot-local-dup-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            System.IO.File.WriteAllText(dupLocalState,
+                """{"profile":{"info_cache":{"Profile 3":{"name":"Santhosh"},"Profile 9":{"name":"Santhosh"},"Profile 15":{"name":"rafiq"}}}}""");
+            var dupMatches = ChromeProfiles.FindMatchingProfiles("Santhosh", dupLocalState);
+            Check(ChromeProfiles.ResolveProfile("Santhosh", dupLocalState) == null &&
+                  dupMatches.Count == 2 &&
+                  dupMatches[0].DirectoryName == "Profile 3" &&
+                  dupMatches[1].DirectoryName == "Profile 9" &&
+                  ChromeProfiles.ResolveProfile("rafiq", dupLocalState) is { DirectoryName: "Profile 15" },
+                "Chrome Local State exposes tied duplicate profiles cleanly while keeping unique resolution strict");
+        }
+        finally
+        {
+            if (System.IO.File.Exists(dupLocalState)) System.IO.File.Delete(dupLocalState);
+        }
+
         Check(SkydiveParser.Parse("Show me where Save is", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "Save" } &&
               SkydiveParser.Parse("Where is payment due written?", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "payment due" } &&
               SkydiveParser.Parse("Where do I click?", false, false) is { Intent: SkydiveIntent.HighlightTarget, Target: "" } &&
@@ -325,7 +374,11 @@ internal static class SkydiveVoiceUpgradeChecks
             "UIA settle verification ignores ticking clocks and confirms real UI state transitions");
 
         Check(SkydiveParser.Parse("find report in downloads", false, false) is { Intent: SkydiveIntent.FindFiles, Target: "Downloads", Text: "report" } &&
+              SkydiveParser.Parse("find budget file", false, false) is { Intent: SkydiveIntent.FindFiles, Target: "All", Text: "budget" } &&
+              SkydiveParser.Parse("find invoice on my pc", false, false) is { Intent: SkydiveIntent.FindFiles, Target: "All", Text: "invoice" } &&
               SkydiveParser.Parse("documents la budget thedu", false, false) is { Intent: SkydiveIntent.FindFiles, Target: "Documents", Text: "budget" } &&
+              SkydiveParser.Parse("bookmyshow chrome la search pannu", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "bookmyshow", Provider: "Chrome" } &&
+              SkydiveParser.Parse("leo trailer youtube la thedu", false, false) is { Intent: SkydiveIntent.WebSearch, Target: "YouTube", Text: "leo trailer" } &&
               SkydiveParser.Parse("Patu Nerothu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" } &&
               SkydiveParser.Parse("பாட்டினிருத்து.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" } &&
               SkydiveParser.Parse("பாட்டி நிருத்து.", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "media_pause" } &&
@@ -343,6 +396,38 @@ internal static class SkydiveVoiceUpgradeChecks
               SkydivePlanner.ParseModelJson("""{"intent":"close_app","target":"the Calculator window"}""") is { Intent: SkydiveIntent.CloseApp, Target: "Calculator" } &&
               SkydivePlanner.ParseModelJson("""{"intent":"close_app","target":"news tab"}""") is { Intent: SkydiveIntent.KeyAction, Target: "close_tab", Text: "news" },
             "window close vs named/Tanglish browser tab close phrasings stay cleanly separated");
+
+        // Conversational Tanglish suite + ordinals + session context binding
+        Check(SkydiveOrchestrator.ChoiceIndex("Third account") == 2 &&
+              SkydiveOrchestrator.ChoiceIndex("3rd account") == 2 &&
+              SkydiveOrchestrator.ChoiceIndex("Number three") == 2 &&
+              SkydiveOrchestrator.ChoiceIndex("The second one") == 1 &&
+              SkydiveOrchestrator.ChoiceIndex("The second result") == -1,
+            "ChoiceIndex maps natural ordinal account selections accurately");
+
+        var multiNotepadType = SkydiveParser.TryParseMultiStep("Notepad la type pannu AliSharjeell/BUADive", false, false);
+        Check(SkydiveParser.Parse("Chrome open pannu", false, false) is { Intent: SkydiveIntent.OpenApp, Target: "Chrome" } &&
+              SkydiveParser.Parse("BookMyShow search pannu", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "BookMyShow" } &&
+              SkydiveParser.Parse("Third account ah open pannu", false, false) is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome", Text: "Third" } &&
+              SkydiveParser.Parse("Intha tab ah close pannu", false, false) is { Intent: SkydiveIntent.KeyAction, Target: "close_tab", Text: "" } &&
+              SkydiveParser.Parse("Konjam keela scroll pannu", false, false) is { Intent: SkydiveIntent.Scroll, Amount: < 0 } &&
+              SkydiveParser.Parse("Notepad la type pannu", false, false) is { Intent: SkydiveIntent.OpenApp, Target: "Notepad" } &&
+              multiNotepadType is [{ Intent: SkydiveIntent.SwitchWindow, Target: "Notepad" }, { Intent: SkydiveIntent.TypeText, Text: "AliSharjeell/BUADive" }],
+            "natural Tanglish commands preserve case/payloads and parse intended desktop actions");
+
+        var session = new SkydiveSessionContext();
+        session.SetSelectedChromeProfile(new ChromeProfileInfo("Profile 9", "Santhosh"), 0);
+        Check(session.ResolveImpliedBrowser("") == "Chrome" &&
+              session.Snapshot().SelectedChromeProfile?.DirectoryName == "Profile 9",
+            "session context preserves selected Chrome profile identity across turns");
+        session.SetActiveApplication("Microsoft Edge");
+        Check(session.Snapshot().SelectedChromeProfile == null && session.ResolveImpliedBrowser("") == "Microsoft Edge",
+            "switching browser clears stale Chrome profile binding cleanly");
+
+        Check(SkydivePlanner.ParseModelJson("""{"intent":"open_url","target":"github.com","provider":"Chrome"}""") is { Intent: SkydiveIntent.OpenUrl, Target: "https://github.com/", Provider: "Chrome" } &&
+              SkydivePlanner.ParseModelJson("""{"intent":"browser_control","target":"open_result"}""") is { Intent: SkydiveIntent.BrowserControl, Target: "open_result", Amount: 1 } &&
+              SkydivePlanner.ParseModelJson("""{"intent":"window_control","target":"minimize","text":"Chrome"}""") is { Intent: SkydiveIntent.WindowControl, Target: "minimize", Text: "Chrome" },
+            "Stage 2 planner allowlist accepts validated browser, URL, and window controls");
 
         Console.WriteLine("PASS Skydive Tamil slang, phonetic matching, VAD speech normalization, and model options");
     }

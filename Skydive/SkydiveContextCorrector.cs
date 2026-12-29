@@ -55,7 +55,7 @@ internal static class SkydiveContextCorrector
         }
 
         var marker = Regex.Match(text,
-            @"(?:^|\s)(?:saying|that|message|body|type|dictate|write|pannu\s+nu|nu\s+anuppu)\s+", Opt);
+            @"(?:^|\s)(?:saying|that|message|body|type\s+pannu|type|dictate|write|ezhuthu|pannu\s+nu|nu\s+anuppu)\s+", Opt);
         if (marker.Success)
             earliest = Math.Min(earliest, marker.Index + marker.Length);
 

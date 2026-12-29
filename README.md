@@ -46,7 +46,7 @@ The local development build includes [Skydive workspaces and a hands-on test gui
 **Start with Test voice.** Recognition of real Tamil and mixed speech was unreliable in the small replay set. Use typed input for important details. Skydive requires a button click to approve messages and close requests.
 
 Built for low-resource Windows PCs using local Whisper (`ggml-base.en-q5_1.bin` / multilingual Tamil+English `ggml-base-q5_1.bin` / high-accuracy `ggml-small.en-q5_1.bin`) and Windows Speech fallback:
-- **English, Tamil & Tanglish commands**: Understands everyday desktop commands (`Open Chrome`, `Open Santhosh profile`, `chrome open pannu`, `pattu podu`, `adutha pattu`, `niruthu`, `Vidya ku whatsapp anuppu ...`).
+- **English, Tamil & Tanglish computer use**: Understands desktop, browser, window, folder, and file commands (`Open Chrome`, `Open Santhosh account` -> numbered duplicate profile selection -> `The second one`, `Search BookMyShow`, `Open the first result`, `Chrome open pannu`, `BookMyShow search pannu`, `Third account ah open pannu`, `Intha tab ah close pannu`, `Konjam keela scroll pannu`, `Notepad la type pannu ...`) with session memory and verified literal typing (`TextInputService`).
 - **Safe dry-run & human approval gates**: **Test voice** displays what Dot heard without running actions; WhatsApp, Gmail, Calendar writes, and AI browser sends pause at **Confirm before sending** (`Approve & Send` / `Cancel` in C#).
 - **Name teaching & quick contacts**: Fix recurring speech-to-text spellings (`Teach a name`) and disambiguate matching contacts (`Quick contacts`).
 - **Local Tamil TTS (optional)**: Read Tamil replies aloud offline via Piper (`InstallTamilVoice.ps1`, see [docs/tamil-voice.md](docs/tamil-voice.md)).
@@ -117,5 +117,6 @@ Dot/
 ## Community & Policies
 
 - [User Guide](docs/guide.md) — detailed walkthrough of privacy checks, Ollama models, Skydive commands, and Google setup
+- [Changelog](CHANGELOG.md) — release history and computer-use upgrade notes
 - [Contributing](CONTRIBUTING.md) — local test suite, style rules, and PR verification checklist
 - [Security Policy](SECURITY.md) — private vulnerability reporting and security boundaries

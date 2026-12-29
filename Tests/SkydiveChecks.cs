@@ -356,7 +356,53 @@ internal static class SkydiveChecks
         Check(AppCatalog.NormalizeAppAlias("this PC") == "File Explorer", "NormalizeAppAlias preserves This PC");
         Check(SkydiveParser.Parse("close the ChatGPT app", false, false) is { Intent: SkydiveIntent.CloseApp, Target: "ChatGPT" }, "close the ChatGPT app strips article and suffix");
         Check(SkydiveParser.Parse("open Antigravity", false, false) is { Intent: SkydiveIntent.OpenApp, Target: "Antigravity" }, "open Antigravity");
-        Check(SkydiveParser.Parse("search google for weather in chennai", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "weather in chennai" }, "web search");
+        Check(SkydiveParser.Parse("search google for weather in chennai", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "weather in chennai", Provider: "" }, "web search");
+        Check(SkydiveParser.Parse("search bookmy show", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "bookmy show", Provider: "" },
+            "bare search phrase without 'for' parses to WebSearch");
+        Check(SkydiveParser.Parse("search bookmyshow in chrome", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "bookmyshow", Provider: "Chrome" },
+            "search with Chrome qualifier parses query and Chrome provider");
+        Check(SkydiveParser.Parse("search for Python tutorials", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "Python tutorials", Provider: "" } &&
+              SkydiveParser.Parse("google artificial intelligence", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "artificial intelligence", Provider: "" } &&
+              SkydiveParser.Parse("find a website about satellite technology", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "satellite technology", Provider: "" } &&
+              SkydiveParser.Parse("search github for whisper.net", false, false) is { Intent: SkydiveIntent.WebSearch, Target: "GitHub", Text: "whisper.net" } &&
+              SkydiveParser.Parse("search headphones on flipkart", false, false) is { Intent: SkydiveIntent.WebSearch, Target: "Flipkart", Text: "headphones" },
+            "generalized web & site search parsing strips prefixes/engines cleanly while preserving case");
+        Check(SkydiveParser.Parse("search in chrome for bookmyshow", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "bookmyshow", Provider: "Chrome" },
+            "search in chrome for <query> extracts query and provider");
+        Check(SkydiveParser.Parse("search leo trailer on youtube", false, false) is { Intent: SkydiveIntent.WebSearch, Target: "YouTube", Text: "leo trailer" },
+            "search on YouTube targets YouTube search");
+        Check(SkydiveParser.Parse("find bookmyshow", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "bookmyshow" } &&
+              SkydiveParser.Parse("find bookmyshow in chrome", false, false) is { Intent: SkydiveIntent.WebSearch, Text: "bookmyshow", Provider: "Chrome" },
+            "non-file find phrases fall back cleanly to WebSearch");
+        Check(SkydiveParser.TryParseMultiStep("search Tom and Jerry", false, false) == null,
+            "single search query containing 'and' is not split into multi-step actions");
+
+        // Exact literal payload preservation on typing commands + verification logic
+        Check(SkydiveParser.Parse("type AliSharjeell/BUADive", false, false) is { Intent: SkydiveIntent.TypeText, Text: "AliSharjeell/BUADive" } &&
+              SkydiveParser.Parse("type tyyybhdjhiahdlihcjzchchi;hcci", false, false) is { Intent: SkydiveIntent.TypeText, Text: "tyyybhdjhiahdlihcjzchchi;hcci" } &&
+              SkydiveParser.Parse("type https://github.com/Psnastudent/dot?tab=1", false, false) is { Intent: SkydiveIntent.TypeText, Text: "https://github.com/Psnastudent/dot?tab=1" } &&
+              SkydiveParser.Parse("type The dog clawed Chrome and sanga 🚀 தமிழ்", false, false) is { Intent: SkydiveIntent.TypeText, Text: "The dog clawed Chrome and sanga 🚀 தமிழ்" },
+            "typing commands never lowercase, strip punctuation, or apply phonetic normalization to literal text");
+        Check(TextInputService.VerifyInsertedText("", "AliSharjeell/BUADive", "AliSharjeell/BUADive") &&
+              TextInputService.VerifyInsertedText("prev\r\n", "prev\r\nAliSharjeell/BUADive", "AliSharjeell/BUADive") &&
+              !TextInputService.VerifyInsertedText("AliSharjeell/BUADive", "AliSharjeell/BUADive", "AliSharjeell/BUADive") &&
+              !TextInputService.VerifyInsertedText("", "AliSharjeell/eeeeeee", "AliSharjeell/BUADive"),
+            "text readback verification confirms new exact occurrences and catches mangled or missing typing");
+        Check(BrowserControlService.BuildSearchUrl("Python tutorials", "Google").StartsWith("https://www.google.com/search?q=Python%20tutorials") &&
+              BrowserControlService.BuildSearchUrl("whisper.net", "GitHub") == "https://github.com/search?q=whisper.net" &&
+              BrowserControlService.BuildSearchUrl("leo trailer", "YouTube") == "https://www.youtube.com/results?search_query=leo%20trailer",
+            "encoded search URLs target requested engine safely");
+        Check(SkydiveParser.Parse("open github.com", false, false) is { Intent: SkydiveIntent.OpenUrl, Target: "https://github.com/" } &&
+              SkydiveParser.Parse("open the first result", false, false) is { Intent: SkydiveIntent.BrowserControl, Target: "open_result", Amount: 1 } &&
+              SkydiveParser.Parse("go back", false, false) is { Intent: SkydiveIntent.BrowserControl, Target: "back" } &&
+              SkydiveParser.Parse("refresh page", false, false) is { Intent: SkydiveIntent.BrowserControl, Target: "refresh" } &&
+              SkydiveParser.Parse("find budget on page", false, false) is { Intent: SkydiveIntent.BrowserControl, Target: "find_in_page", Text: "budget" } &&
+              SkydiveParser.Parse("minimize window", false, false) is { Intent: SkydiveIntent.WindowControl, Target: "minimize" } &&
+              SkydiveParser.Parse("maximize Chrome", false, false) is { Intent: SkydiveIntent.WindowControl, Target: "maximize", Text: "Chrome" } &&
+              SkydiveParser.Parse("open downloads folder", false, false) is { Intent: SkydiveIntent.FileAction, Target: "open_folder", Text: "Downloads" } &&
+              SkydiveParser.Parse("show numbers", false, false) is { Intent: SkydiveIntent.ScreenAnnotate, Target: "numbers" } &&
+              SkydiveParser.Parse("draw arrow to Settings", false, false) is { Intent: SkydiveIntent.ScreenAnnotate, Target: "arrow", Text: "Settings" },
+            "browser controls, URL navigation, window controls, folder opens, and screen annotations parse cleanly");
         Check(SkydiveParser.Parse("what is on my screen", false, false)?.Intent == SkydiveIntent.ExplainScreen, "explain screen");
 
         // WhatsApp natural phrasings
@@ -439,6 +485,19 @@ internal static class SkydiveChecks
             ]);
         var profileMatch = SkydiveOrchestrator.FindChromeProfileTarget(pickerSnap, "Shakthi");
         Check(profileMatch != null && profileMatch.Label == "Open Shakthi profile", "matches named Chrome profile button");
+        Check(SkydiveParser.Parse("open Santhosh chrome profile", false, false) is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome", Text: "Santhosh" } &&
+              SkydiveParser.Parse("open guest mode", false, false) is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome", Text: "Guest mode" } &&
+              SkydiveParser.Parse("guest mode", false, false) is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome", Text: "Guest mode" } &&
+              SkydiveParser.Parse("3rd account", false, false) is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome", Text: "3rd" } &&
+              SkydiveParser.Parse("open 2nd profile", false, false) is { Intent: SkydiveIntent.SignInHelper, Target: "Chrome", Text: "2nd" },
+            "Chrome profile parser handles chrome prefix, guest mode, and ordinals");
+        Check(SkydiveOrchestrator.ChoiceIndex("3rd account") == 2 &&
+              SkydiveOrchestrator.ChoiceIndex("1st profile") == 0 &&
+              SkydiveOrchestrator.ChoiceIndex("second one") == 1 &&
+              SkydiveOrchestrator.ChoiceIndex("open number 4") == 3 &&
+              SkydiveOrchestrator.ChoiceIndex("meet at 5") == -1 &&
+              SkydiveOrchestrator.ChoiceIndex("call Sam 2 times") == -1,
+            "ChoiceIndex accepts ordinals and account nouns while ignoring non-choice numbers");
         var saktiMatch = SkydiveOrchestrator.FindChromeProfileTarget(pickerSnap, "Sakti");
         var samA = pickerSnap.Controls[0] with { Label = "Open Sam A profile" };
         var samB = pickerSnap.Controls[1] with { Label = "Open Sam B profile" };
@@ -755,6 +814,12 @@ internal static class SkydiveChecks
         Hear("cancel");
         Hear("search google for weather in chennai");
         Check(engine.PendingAction is { Intent: SkydiveIntent.WebSearch, Text: "weather in chennai" }, "preview web search without opening browser");
+        Hear("cancel");
+        Hear("search bookmyshow in chrome");
+        Check(engine.PendingAction is { Intent: SkydiveIntent.WebSearch, Text: "bookmyshow", Provider: "Chrome" } &&
+              skydive.PendingSummaryText.Text.Contains("bookmyshow", StringComparison.OrdinalIgnoreCase) &&
+              skydive.PendingSummaryText.Text.Contains("Chrome", StringComparison.OrdinalIgnoreCase),
+            "preview Chrome-targeted web search cleanly without executing prematurely");
         Hear("cancel");
         Check(AiAppBridge.MatchesDestination("ChatGPT", "chrome", "https://chatgpt.com/") &&
             !AiAppBridge.MatchesDestination("Claude", "chrome", "https://claude.ai/login") &&

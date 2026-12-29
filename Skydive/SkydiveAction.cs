@@ -30,6 +30,11 @@ internal enum SkydiveIntent
     ExplainScreen,
     HighlightTarget,
     FindFiles,
+    OpenUrl,
+    BrowserControl,
+    WindowControl,
+    FileAction,
+    ScreenAnnotate,
     ChatAnswer
 }
 

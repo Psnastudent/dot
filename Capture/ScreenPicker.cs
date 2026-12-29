@@ -246,6 +246,19 @@ internal static class ScreenPicker
         return MatchMonitor(new Drawing.Rectangle(x, y, 1, 1), screens);
     }
 
+    internal static Drawing.Rectangle MonitorWorkAreaForPoint(int x, int y)
+    {
+        using var _ = new PhysicalPixels();
+        var mon = MonitorFromPoint(new Drawing.Point(x, y), 2 /* MONITOR_DEFAULTTONEAREST */);
+        if (mon != 0)
+        {
+            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfoW(mon, ref info))
+                return info.rcWork.Bounds;
+        }
+        return MonitorBoundsForPoint(x, y);
+    }
+
     internal static void PositionOverlayNoActivate(nint handle, Drawing.Rectangle area)
     {
         using var _ = new PhysicalPixels();
@@ -288,6 +301,7 @@ internal static class ScreenPicker
     private delegate bool MonitorProc(nint monitor, nint dc, ref NativeRect rect, nint data);
     [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc callback, nint data);
     [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern nint MonitorFromPoint(Drawing.Point pt, uint flags);
     [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
     [DllImport("user32.dll", SetLastError = true)] private static extern nint SetThreadDpiAwarenessContext(nint context);

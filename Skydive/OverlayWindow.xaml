@@ -8,6 +8,12 @@
     <Border x:Name="Ring" Visibility="Collapsed" BorderBrush="{DynamicResource Primary}" BorderThickness="3" CornerRadius="8">
       <Border Background="{DynamicResource Primary}" CornerRadius="5" Opacity=".12"/>
     </Border>
+    <Ellipse x:Name="CircleRing" Visibility="Collapsed" Stroke="{DynamicResource Primary}" StrokeThickness="3">
+      <Ellipse.Fill>
+        <SolidColorBrush Color="#6E56CF" Opacity="0.10"/>
+      </Ellipse.Fill>
+    </Ellipse>
+    <Canvas x:Name="AnnotationLayer" IsHitTestVisible="False"/>
     <Border x:Name="TagBox" Visibility="Collapsed" Background="{DynamicResource Primary}" CornerRadius="7" Padding="8,4">
       <TextBlock x:Name="TagText" Foreground="{DynamicResource OnPrimary}" FontSize="12" FontWeight="SemiBold"/>
     </Border>

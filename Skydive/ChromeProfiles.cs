@@ -62,49 +62,44 @@ internal static class ChromeProfiles
         }
     }
 
-    internal static T? SelectUniqueCandidate<T>(
+    internal static IReadOnlyList<T> FindMatchingCandidates<T>(
         IEnumerable<T> items,
         Func<T, string> getName,
         string? requestedProfile) where T : class
     {
         string q = (requestedProfile ?? "").Trim();
         if (q.StartsWith("with ", StringComparison.OrdinalIgnoreCase)) q = q[5..].Trim();
-        if (q.Length == 0) return null;
+        if (q.Length == 0) return [];
 
         var list = items as IReadOnlyList<T> ?? items.ToArray();
-        if (list.Count == 0) return null;
+        if (list.Count == 0) return [];
 
-        T? best = null;
+        var scored = new List<(T Item, int Score)>(list.Count);
         int bestScore = 0;
-        int secondBest = 0;
-        bool tied = false;
 
         foreach (var item in list)
         {
             string name = getName(item).Trim();
             if (name.Length == 0) continue;
             int score = ScoreCandidate(name, q);
-            if (score > bestScore)
-            {
-                secondBest = bestScore;
-                bestScore = score;
-                best = item;
-                tied = false;
-            }
-            else if (score == bestScore && score > 0)
-            {
-                tied = true;
-            }
-            else if (score > secondBest)
-            {
-                secondBest = score;
-            }
+            if (score < 78) continue;
+            scored.Add((item, score));
+            if (score > bestScore) bestScore = score;
         }
 
-        if (tied || bestScore < 78) return null;
-        // Require clear separation when matching partially so "Sam" never arbitrarily picks between "Sam A" and "Sam B".
-        if (bestScore < 95 && secondBest >= 78 && bestScore - secondBest < 10) return null;
-        return best;
+        if (scored.Count == 0 || bestScore < 78) return [];
+        // Keep exact-tier ties together, and near-ties (<10 gap) for partial matches so duplicates never pick arbitrarily.
+        int cutoff = bestScore >= 95 ? bestScore : Math.Max(78, bestScore - 9);
+        return scored.Where(s => s.Score >= cutoff).Select(s => s.Item).ToArray();
+    }
+
+    internal static T? SelectUniqueCandidate<T>(
+        IEnumerable<T> items,
+        Func<T, string> getName,
+        string? requestedProfile) where T : class
+    {
+        var matches = FindMatchingCandidates(items, getName, requestedProfile);
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     internal static int ScoreCandidate(string candidateName, string query)
@@ -133,6 +128,9 @@ internal static class ChromeProfiles
         }
         return bestSingleToken;
     }
+
+    internal static IReadOnlyList<ChromeProfileInfo> FindMatchingProfiles(string? requestedProfile, string? localStatePath = null) =>
+        FindMatchingCandidates(LoadProfiles(localStatePath), p => p.DisplayName, requestedProfile);
 
     internal static ChromeProfileInfo? ResolveProfile(string? requestedProfile, string? localStatePath = null) =>
         SelectUniqueCandidate(LoadProfiles(localStatePath), p => p.DisplayName, requestedProfile);

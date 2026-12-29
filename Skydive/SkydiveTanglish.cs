@@ -60,13 +60,23 @@ internal static class SkydiveTanglish
         var typeMatch = Regex.Match(clean, @"^(?:type\s+pannu|ezhuthu)\s+(?<text>.+)$", Opt);
         if (typeMatch.Success)
         {
-            action = new SkydiveAction(SkydiveIntent.TypeText, Text: typeMatch.Groups["text"].Value.Trim());
+            action = new SkydiveAction(SkydiveIntent.TypeText, Text: typeMatch.Groups["text"].Value);
             return true;
         }
-        if (Regex.IsMatch(lower, @"^(?:dictation|voice\s+typing)\s+(?:on\s+pannu|podu|start\s+pannu)|^dictate\s+pannu$", Opt))
+        if (Regex.IsMatch(lower, @"^(?:(?:notepad|editor|wordpad)\s+la\s+)?(?:dictation|voice\s+typing)\s+(?:on\s+pannu|podu|start\s+pannu)$|^(?:dictate\s+pannu|type\s+pannu)$", Opt))
         {
             action = new SkydiveAction(SkydiveIntent.StartDictation);
             return true;
+        }
+        var notepadOnlyType = Regex.Match(clean, @"^(?<app>.+?)\s+la\s+type\s+pannu$", Opt);
+        if (notepadOnlyType.Success)
+        {
+            string app = AppCatalog.NormalizeAppAlias(notepadOnlyType.Groups["app"].Value);
+            if (app.Length > 0)
+            {
+                action = new SkydiveAction(SkydiveIntent.OpenApp, Target: app);
+                return true;
+            }
         }
 
         // Volume & Media controls
@@ -155,7 +165,7 @@ internal static class SkydiveTanglish
         }
 
         // Chrome profile / account SOV
-        var profileSov = Regex.Match(clean, @"^(?<profile>.+?)\s+(?:profile|account)\s+(?:open\s+pannu|thirappu|thira|podu|select\s+pannu|ku\s+po)$", Opt);
+        var profileSov = Regex.Match(clean, @"^(?<profile>.+?)(?:\s+chrome)?\s+(?:profile|account)(?:\s+ah)?\s+(?:open\s+pannu|thirappu|thira|podu|select\s+pannu|ku\s+po)$", Opt);
         if (profileSov.Success && !string.IsNullOrWhiteSpace(profileSov.Groups["profile"].Value))
         {
             action = new SkydiveAction(SkydiveIntent.SignInHelper, Target: "Chrome", Text: profileSov.Groups["profile"].Value.Trim());
@@ -224,6 +234,45 @@ internal static class SkydiveTanglish
             return true;
         }
 
+        // Browser & Screen Tanglish helpers (back, refresh, results, folders, overlay numbers)
+        if (lower is "pinnadi po" or "back po" or "page back po")
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "back");
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:page\s+)?refresh\s+pannu$|^reload\s+pannu$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "refresh");
+            return true;
+        }
+        var resSov = Regex.Match(lower, @"^(?<ord>first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|\d{1,2})\s+result(?:\s+ah)?\s+(?:open\s+pannu|click\s+pannu|thira)$", Opt);
+        if (resSov.Success)
+        {
+            int idx = SkydiveOrchestrator.ChoiceIndex(resSov.Groups["ord"].Value);
+            if (idx >= 0) { action = new SkydiveAction(SkydiveIntent.BrowserControl, Target: "open_result", Amount: idx + 1); return true; }
+        }
+        if (Regex.IsMatch(lower, @"^numbers\s+(?:kaattu|podu|show\s+pannu)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.ScreenAnnotate, Target: "numbers");
+            return true;
+        }
+        var folderSov = Regex.Match(lower, @"^(?<f>downloads|documents|desktop|pictures|videos)(?:\s+folder)?\s+(?:open\s+pannu|thira|kaattu)$", Opt);
+        if (folderSov.Success)
+        {
+            string f = folderSov.Groups["f"].Value.ToLowerInvariant() switch
+            {
+                "downloads" => "Downloads", "documents" => "Documents", "pictures" => "Pictures", "videos" => "Videos", _ => "Desktop"
+            };
+            action = new SkydiveAction(SkydiveIntent.FileAction, Target: "open_folder", Text: f);
+            return true;
+        }
+        var urlSov = Regex.Match(clean, @"^(?<site>[a-z0-9.-]+\.[a-z]{2,}(?:/[^\s]*)?)(?:\s+website)?\s+(?:open\s+pannu|thira)$", Opt);
+        if (urlSov.Success && BrowserControlService.ResolveKnownWebsiteUrl(urlSov.Groups["site"].Value) is { } sovUrl)
+        {
+            action = new SkydiveAction(SkydiveIntent.OpenUrl, Target: sovUrl);
+            return true;
+        }
+
         // Click & Scroll & Web Search
         var clickMatch = Regex.Match(clean, @"^(?<target>.+?)(?:\s+button)?(?:\s+ah)?\s+(?:click\s+pannu|press\s+pannu|amukku|select\s+pannu)$", Opt);
         if (clickMatch.Success)
@@ -241,11 +290,42 @@ internal static class SkydiveTanglish
             action = new SkydiveAction(SkydiveIntent.Scroll, Amount: 360);
             return true;
         }
-        var searchMatch = Regex.Match(clean, @"^(?:google\s+la\s+)?(?<q>.+?)\s+(?:search\s+pannu|thed[ua])$|^google\s+la\s+search\s+pannu\s+(?<q>.+)$", Opt);
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?left\s+(?:scroll\s+pannu|po)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.Scroll, Target: "left", Amount: -360);
+            return true;
+        }
+        if (Regex.IsMatch(lower, @"^(?:konjam\s+)?right\s+(?:scroll\s+pannu|po)$", Opt))
+        {
+            action = new SkydiveAction(SkydiveIntent.Scroll, Target: "right", Amount: 360);
+            return true;
+        }
+        var searchMatch = Regex.Match(clean,
+            @"^(?:(?<eng>google|chrome|youtube|github|wikipedia|bing|amazon|flipkart|browser)\s+la\s+)?(?<q>.+?)\s+(?:(?<eng2>google|chrome|youtube|github|wikipedia|bing|amazon|flipkart|browser)\s+la\s+)?(?:search\s+pannu|thed[ua])$|^(?:(?<eng>google|chrome|youtube|github|wikipedia|bing|amazon|flipkart|browser)\s+la\s+)search\s+pannu\s+(?<q>.+)$",
+            Opt);
         if (searchMatch.Success)
         {
             string q = searchMatch.Groups["q"].Value.Trim();
-            if (q.Length > 0) { action = new SkydiveAction(SkydiveIntent.WebSearch, Text: q); return true; }
+            string eng = (searchMatch.Groups["eng"].Success ? searchMatch.Groups["eng"].Value : searchMatch.Groups["eng2"].Value).Trim().ToLowerInvariant();
+            if (q.Length > 0)
+            {
+                string tgt = eng switch
+                {
+                    "youtube" => "YouTube",
+                    "github" => "GitHub",
+                    "wikipedia" => "Wikipedia",
+                    "bing" => "Bing",
+                    "amazon" => "Amazon",
+                    "flipkart" => "Flipkart",
+                    _ => ""
+                };
+                action = new SkydiveAction(
+                    SkydiveIntent.WebSearch,
+                    Target: tgt,
+                    Text: q,
+                    Provider: eng == "chrome" ? "Chrome" : "");
+                return true;
+            }
         }
 
         // Close & Switch & Open app SOV/VSO

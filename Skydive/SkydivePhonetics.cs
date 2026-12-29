@@ -62,6 +62,18 @@ internal static class SkydivePhonetics
         ("இது என்ன", "ithu enna")
     ];
 
+    internal static string NormalizeTranscriptPreservingPayload(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        int splitAt = SkydiveContextCorrector.ProtectedPayloadStart(raw);
+        if (splitAt >= raw.Length)
+            return NormalizeTranscript(raw);
+        string head = NormalizeTranscript(raw[..splitAt]);
+        string tail = raw[splitAt..];
+        if (head.Length == 0) return tail;
+        return tail.StartsWith(' ') ? head + tail : head + " " + tail;
+    }
+
     internal static string NormalizeTranscript(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "";

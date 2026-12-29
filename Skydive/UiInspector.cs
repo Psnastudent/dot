@@ -394,9 +394,37 @@ internal static class UiInspector
         return verified;
     }
 
+    internal static bool VerifySafeUiResultPresent(nint hwnd, ScreenTarget target)
+    {
+        if (hwnd == 0 || target.Source != "UIA" || target.UnsafeMetadata || target.Display == null ||
+            string.IsNullOrWhiteSpace(target.RuntimeId) || ActionPolicy.IsDangerousControlLabel(target.Label) ||
+            !InputDriver.SameWindow(hwnd, GetForegroundWindow()))
+            return false;
+        try
+        {
+            using var _ = new ScreenPicker.PhysicalPixels();
+            var box = target.Bounds;
+            var center = new Point(checked(box.Left + box.Width / 2), checked(box.Top + box.Height / 2));
+            if (GetAncestor(WindowFromPoint(center), 2) != hwnd) return false;
+            var hit = AutomationElement.FromPoint(new System.Windows.Point(center.X, center.Y));
+            for (int depth = 0; hit != null && depth < 3; depth++)
+            {
+                if (DescribeControl(hit, cached: false) is { } current &&
+                    current.RuntimeId == target.RuntimeId &&
+                    current.Label == target.Label &&
+                    current.Display == target.Display &&
+                    !current.UnsafeMetadata)
+                    return true;
+                hit = TreeWalker.ControlViewWalker.GetParent(hit);
+            }
+        }
+        catch { }
+        return false;
+    }
+
     // Use the actual hit point for straddling windows. Cache the expensive
     // per-monitor queries only during one bounded crawl, never during dispatch.
-    private static TargetDisplay? DisplayFor(Rectangle bounds, Dictionary<nint, TargetDisplay>? displays = null)
+    internal static TargetDisplay? DisplayFor(Rectangle bounds, Dictionary<nint, TargetDisplay>? displays = null)
     {
         var center = new Point(checked(bounds.X + bounds.Width / 2), checked(bounds.Y + bounds.Height / 2));
         nint monitor = MonitorFromPoint(center, 0 /* MONITOR_DEFAULTTONULL */);
