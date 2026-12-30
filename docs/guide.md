@@ -137,6 +137,15 @@ If the recognition score is low, check the app name and choose **Run now**. Type
 
 ## Skydive voice automation
 
+### Try a conversation
+
+1. Open **Settings → Voice & automation**. With Private mode off in a suitable place, enable voice and spoken replies. Choose an English voice, use **Preview**, then **Stop**. Try **தமிழ் · Tamil** to check the Tamil engine. See [offline voice installation](kitten-voice.md) if the voices are missing.
+2. Open **Skydive → Chat only**. Choose **Auto** and try “I can’t focus” then “Yes, please”. Try “Tamil la pesu” and “Vanakkam, epdi iruka?” for Tamil and Tanglish. Short built-in exchanges work without starting Ollama. Open-ended replies use the selected chat provider. Romanized Tamil from a model can sound different from the built-in phrases.
+3. For an ongoing local voice chat, choose **Local**, turn on **Continuous conversation** and start **Talk**. If you use headphones you can enable **Let me interrupt with my headset microphone** and speak over a reply. Wait for the microphone indicator. **Stop** ends the session. Explicit task interruption stays in **Commands**.
+4. Turn Private mode back on. A sample should now give a silent explanation. No voice pack or selection overrides this setting.
+
+### Voice setup
+
 The [development build guide](skydive-upgrade.md) covers the new Chat and Commands switch, local workspaces, provider approval and Tamil help. Review [speech measurements](skydive-speech-evidence.md) before relying on a spoken command.
 
 Open **Skydive** and click **Test voice**. Wait for the listening indicator, then say “Open Chrome.” This checks one phrase locally, shows the transcript and interpretation, and stops. It never launches an app, sends a message, or reads your screen. **Talk** and **Ctrl + Alt + V** run real commands. Use **Stop** or **Esc** to cancel.

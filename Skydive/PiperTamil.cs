@@ -15,17 +15,17 @@ internal static class PiperTamil
 {
     internal const int SampleRate = 22050;
     private const string Model = "ta_IN-rasa_male-medium.onnx";
-    private static readonly string Folder = FindFolder();
+    private static readonly string Folder = FindFolder("tamil-voice");
     private static readonly string Engine = Path.Combine(Folder, "piper");
 
-    private static string FindFolder()
+    internal static string FindFolder(string pack)
     {
         // Published alongside Dot, or installed once in the source tree for out/ and bin/.
-        var local = Path.Combine(AppContext.BaseDirectory, "models", "tamil-voice");
+        var local = Path.Combine(AppContext.BaseDirectory, "models", pack);
         if (Directory.Exists(local)) return local;
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
             if (File.Exists(Path.Combine(dir.FullName, "Dot.csproj")))
-                return Path.Combine(dir.FullName, "models", "tamil-voice");
+                return Path.Combine(dir.FullName, "models", pack);
         return local;
     }
 

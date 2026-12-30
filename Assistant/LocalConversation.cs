@@ -46,7 +46,7 @@ internal sealed class LocalConversation(int contextLimit = 1800)
 
     private static bool HasTamil(string value) => value.Any(c => c is >= '\u0b80' and <= '\u0bff');
     private static string Words(string value) =>
-        Regex.Replace(value.Trim().ToLowerInvariant(), @"[.,?!…\s]+", " ").Trim();
+        Regex.Replace(value.Replace('’', '\'').Trim().ToLowerInvariant(), @"[.,?!…\s]+", " ").Trim();
 
     internal ConversationLanguage Language(string user, ConversationLanguage preference)
     {
@@ -55,8 +55,10 @@ internal sealed class LocalConversation(int contextLimit = 1800)
         if (Regex.IsMatch(line, @"\b(in|to|speak|use) english\b|\benglish (la|le)\b|ஆங்கிலத்தில்")) return English;
         if (Regex.IsMatch(line, @"\b(in|to|speak|use) tanglish\b|\btanglish (la|le)\b|தங்கிலிஷ்")) return Tanglish;
         if (HasTamil(user) || Regex.IsMatch(line, @"\b(in|to|speak|use) tamil\b|\btamil ?(la|le)\b")) return Tamil;
-        if (Regex.IsMatch(line, @"\b(vanakkam|vanakam|epp?adi|epdi|irukk?a|irukken|irukku|enna|nalla|nallaah|sollu|sollunga|pesu|pesalaam|pannu|venum|romba|konjam|innum|padikka|naalaiku|naalaikku|nalaiku|enakku|panra|saptiya|nandri|seri|machan)\b")) return Tanglish;
-        if (previous != Auto && (line.Split(' ').Length <= 2 || line is "tell me more" or "one more example" or "make it shorter"))
+        if (Regex.IsMatch(line, @"\b(vanakkam|vanakam|epp?adi|epdi|irukk?a|irukken|irukku|enna|nalla|nallaah|sollu|sollunga|pesu|pesalaam|pannu|venum|romba|konjam|innum|padikka|naalaiku|naalaikku|nalaiku|enakku|panra|saptiya|nandri|seri|machan|mudiyala|aama|venam|illai|thoonga)\b")) return Tanglish;
+        if (previous != Auto && (line.Split(' ').Length <= 2 || line is "tell me more" or "one more example" or
+            "make it shorter" or "say that again" or "what about that" or "can you give me an example" or
+            "can you explain that" or "can you make it simpler" or "how does that work"))
             return previous;
         return line.All(c => c < 128 || !char.IsLetter(c)) ? English : Auto;
     }
@@ -70,23 +72,25 @@ internal sealed class LocalConversation(int contextLimit = 1800)
             English => "Use conversational English.",
             _ => "Use the user's language."
         };
-        return " Be warm and direct. Use the last turns to understand short follow-ups. Answer the actual question without repeating it. " +
-            "Use one or two short sentences unless more detail is requested. Ask one relevant question if needed. " + style;
+        return " Sound warm and natural when read aloud. Answer directly in one or two short sentences unless asked for detail. " +
+            "Use recent turns for follow-ups. Skip repeated greetings and filler. If the user's meaning is unclear, ask one short question. " + style;
     }
 
     // Common conversational turns have an immediate reply even with Ollama cold.
     // Whole-phrase matches keep a greeting before a real question from swallowing it.
-    internal string? QuickReply(string user, ConversationLanguage preference)
+    internal string? QuickReply(string user, ConversationLanguage preference, Action<string>? tamilPronunciation = null)
     {
         string line = Words(user);
-        string Say(string tamil, string tanglish, string english) => Language(user, preference) switch
+        string Say(string tamil, string tanglish, string english)
         {
-            Tamil => tamil, Tanglish => tanglish, _ => english
-        };
+            var language = Language(user, preference);
+            if (language == Tanglish)
+                tamilPronunciation?.Invoke(tamil.Replace("தமிழ்ல பேசலாம்", "தங்கிலிஷ்ல பேசலாம்", StringComparison.Ordinal));
+            return language switch { Tamil => tamil, Tanglish => tanglish, _ => english };
+        }
 
-        if (line is "தமிழில் பேசு" or "தமிழ்ல பேசு" or "tamil la pesu" or "speak tamil" or "speak in tamil" or
-            "switch to tamil" or "speak english" or "speak in english" or "switch to english" or "english la pesu" or
-            "tanglish la pesu" or "speak tanglish" or "switch to tanglish")
+        if (line is "தமிழில் பேசு" or "தமிழ்ல பேசு" or "தமிழ்ல பேசுங்க" or "தமிழ்ல பேசலாமா" ||
+            Regex.IsMatch(line, @"^(?:(?:(?:can you |could you )?speak (?:in )?|switch to )(?:english|tamil|tanglish)|(?:tamil|english|tanglish) la (?:pesu|pesunga|pesalama))$"))
             return Say("சரி, தமிழ்ல பேசலாம். என்ன பேசணும்?", "Seri, Tanglish la pesalaam. Enna pesanum?", "Sure, let's talk in English. What's on your mind?");
 
         if (line is "hey" or "hi" or "hello" or "hi dot" or "hey dot" or "hello dot" or "வணக்கம்" or "வணக்கம் டாட்" or "vanakkam" or "vanakam")
@@ -101,10 +105,31 @@ internal sealed class LocalConversation(int contextLimit = 1800)
             return Say("கேட்கவே சந்தோஷமா இருக்கு! இன்னைக்கு என்ன பண்ணப் போறீங்க?", "Santhosham! Innaikku enna panna poreenga?", "Glad to hear it! What are you up to today?");
         if (line is "நன்றி" or "ரொம்ப நன்றி" or "nandri" or "romba nandri" or "thanks" or "thank you" or "thanks dot")
             return Say("சந்தோஷம்!", "Sandhosham!", "Anytime!");
+        if (line is "good morning" or "காலை வணக்கம்" or "kaalai vanakkam")
+            return Say("காலை வணக்கம்! இன்னைக்கு எங்கிருந்து ஆரம்பிக்கலாம்?", "Kaalai vanakkam! Innaikku edhula aarambikalaam?", "Morning! What would you like to start with?");
+        if (line is "good night" or "goodnight" or "இனிய இரவு" or "நான் தூங்கப் போறேன்" or "thoonga poren")
+            return Say("நல்லா தூங்குங்க. நாளைக்குப் பேசலாம்!", "Nalla thoongunga. Naalaikku pesalaam!", "Sleep well. Talk to you tomorrow!");
         if (line is "உன் பெயர் என்ன" or "உங்க பேரு என்ன" or "un peru enna" or "what's your name" or "who are you")
             return Say("என் பேரு டாட். உங்க கணினியிலேயே வேலை செய்யுற உதவியாளர் நான்.", "En peru Dot. Unga laptop la irukkura assistant.", "I'm Dot, your local desktop assistant.");
         if (line is "ஒரு மாதிரி இருக்கு" or "மனசு சரியில்ல" or "எனக்கு கவலையா இருக்கு" or "romba stress ah irukku" or "i'm stressed" or "i'm feeling down")
             return Say("நான் கேக்குறேன். எது உங்களை அதிகமா கவலைப்படுத்துது?", "Naan kekkuren. Edhu ungala romba kashtapaduthudhu?", "I'm listening. What's weighing on you most?");
+        // A short answer is meaningful only immediately after our own offer.
+        // Keep the whole exchange conversational. No timer or task is created.
+        const string focusTamil = "சின்னதா ஒரு வழி சொல்லட்டுமா?";
+        const string focusTanglish = "Chinnadha oru vazhi sollattuma?";
+        const string focusEnglish = "Want a quick idea to help you get started?";
+        if (line is "i can't focus" or "i cant focus" or "i can't concentrate" or "கவனம் செலுத்த முடியல" or
+            "என்னால கவனம் செலுத்த முடியல" or "focus panna mudiyala" or "padikka mudiyala")
+            return Say(focusTamil, focusTanglish, focusEnglish);
+        if (history.Count >= 2 && history[^1].Content is focusTamil or focusTanglish or focusEnglish)
+        {
+            if (line is "yes" or "yes please" or "sure" or "okay" or "சரி" or "ஆமா" or "சொல்லுங்க" or "aama" or "seri" or "sollu")
+                return Say("ஒரே ஒரு சின்ன வேலையைத் தேர்ந்தெடுங்க. அடுத்த அஞ்சு நிமிஷம் அதை மட்டும் செய்து பாருங்க.",
+                    "Oru chinna velaiya eduthukkonga. Adutha anju nimisham adha mattum senju paarunga.",
+                    "Pick one small thing you can start right now. Give it just five minutes.");
+            if (line is "no" or "no thanks" or "வேணாம்" or "வேண்டாம்" or "venam" or "illai")
+                return Say("சரி, பரவாயில்ல.", "Seri, paravailla.", "Okay, no pressure.");
+        }
         if (history.Count > 0 && line is "திரும்ப சொல்லு" or "மறுபடியும் சொல்லுங்க" or "thirumba sollu" or "repeat that" or "say that again")
             return history[^1].Content;
         return null;

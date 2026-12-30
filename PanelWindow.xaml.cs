@@ -78,6 +78,7 @@ public partial class PanelWindow : Window, IDisposable
             () => { if (IsVisible) Collapse(); });
         SkydiveView.CanWatchScreen = () => LocalOnly && !sessionLocked && !picking && !disposed;
         SkydiveSettingsView.SilenceRequested += SkydiveView.Orchestrator.SilenceReplies;
+        SkydiveSettingsView.PlaySample = SkydiveView.Orchestrator.PreviewSampleAsync;
         SkydiveView.OpenVoiceSettings = () => { SelectTab(TabSettings); SkydiveSettingsView.ContinuousCheck.BringIntoView(); };
         SkydiveView.InitializeWorkspaces(directory, ai, knowledge, store, UpdateJobs, () =>
         {
@@ -236,6 +237,7 @@ public partial class PanelWindow : Window, IDisposable
         prefs.PrivateMode = PrivateSwitch.IsChecked == true;
         if (prefs.PrivateMode) { voice.Stop(); SkydiveView.Orchestrator.SilenceReplies(); bubble?.BeforeCapture(); }
         WindowPrivacy.Set(prefs.PrivateMode);
+        SkydiveSettingsView?.RefreshSampleHint();
         UpdateVoice();
         Audit(prefs.PrivateMode ? "Private mode enabled" : "Private mode disabled");
         SavePreferences();

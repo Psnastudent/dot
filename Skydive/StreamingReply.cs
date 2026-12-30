@@ -19,7 +19,8 @@ internal sealed class StreamingReply : IProgress<string>
     private readonly CancellationToken ct;
     private readonly long start = Stopwatch.GetTimestamp();
     private long nextPreview;
-    private bool aloud;
+    private bool aloud, started, inCode;
+    private int ticks;
 
     internal StreamingReply(TurnDiagnostics timing, Action<string> render, Func<string, Task>? speak, CancellationToken ct)
     {
@@ -51,17 +52,67 @@ internal sealed class StreamingReply : IProgress<string>
             nextPreview = Environment.TickCount64 + 55;
         }
         if (!aloud) return;
-        if (text.Length == chunk.Length && chunk.TrimStart().StartsWith('{')) aloud = false;
-        if (!aloud) return;
         foreach (char c in chunk)
         {
-            phrase.Append(c);
-            if (phrase.Length >= 10 && c is '.' or '?' or '!' or '।' or '\n' ||
-                phrase.Length >= 150 && char.IsWhiteSpace(c))
+            if (!started)
             {
-                if (queue.Writer.TryWrite(phrase.ToString().Trim())) phrase.Clear();
+                if (char.IsWhiteSpace(c)) continue;
+                if (c == '{') { aloud = false; return; }
+                started = true;
+            }
+            // A code fence can span many network chunks and contain sentence
+            // punctuation. Keep the code in the visible reply only.
+            if (c == '`')
+            {
+                if (++ticks == 3)
+                {
+                    ticks = 0;
+                    inCode = !inCode;
+                    if (inCode) phrase.Append(" See the code shown on screen. ");
+                }
+                continue;
+            }
+            ticks = 0;
+            if (inCode) continue;
+            if (!char.IsWhiteSpace(c))
+            {
+                phrase.Append(c);
+                continue;
+            }
+            // Wait for whitespace after a complete token. The next character
+            // after a streamed period might be another digit, a URL or a quote.
+            if (phrase.Length == 0) continue;
+            if (IsBoundary(c) && queue.Writer.TryWrite(phrase.ToString().Trim()))
+                phrase.Clear();
+            else if (phrase[^1] != ' ')
+                phrase.Append(' ');
+        }
+    }
+
+    private bool IsBoundary(char space)
+    {
+        if (space == '\n') return true;
+        int end = phrase.Length - 1;
+        while (end >= 0 && phrase[end] is '"' or '\'' or '”' or '’' or ')' or ']' or '*') end--;
+        if (end < 0) return false;
+        char last = phrase[end];
+        if (last == '.')
+        {
+            int start = end;
+            while (start > 0 && phrase[start - 1] != ' ') start--;
+            int length = end - start;
+            if (length <= 10)
+            {
+                string word = phrase.ToString(start, length).ToLowerInvariant();
+                if (word is "mr" or "mrs" or "ms" or "dr" or "prof" or "sr" or "jr" or "st" or
+                    "e.g" or "i.e" or "a.m" or "p.m" or "vs" or "திரு" or "திருமதி" or "டாக்டர்" ||
+                    start == 0 && int.TryParse(word, out _) ||
+                    length == 1 && char.IsUpper(phrase[start]) ||
+                    length > 2 && phrase[end - 2] == '.' && char.IsLetter(phrase[end - 1])) return false;
             }
         }
+        return last is '.' or '?' or '!' or '।' or '…' ||
+            phrase.Length >= 90 && last is (',' or ';' or ':') || phrase.Length >= 160;
     }
 
     internal async Task CompleteAsync()

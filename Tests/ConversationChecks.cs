@@ -27,6 +27,31 @@ internal static class ConversationChecks
         Check(chat.QuickReply("vanakkam, epdi iruka?", auto)?.Contains("Nalla") == true, "casual Tanglish");
         Check(chat.QuickReply("Hello, how do rainbows form?", auto) == null, "never swallow a question after hello");
         Check(chat.QuickReply("open chrome", auto) == null, "no side effects");
+        var spoken = new LocalConversation();
+        string Tell(string input)
+        {
+            var answer = spoken.QuickReply(input, auto) ?? throw new InvalidOperationException("No offline answer for " + input);
+            spoken.Remember(input, answer, auto);
+            return answer;
+        }
+        Check(spoken.QuickReply("yes", auto) == null, "bare agreement is never a command or an unprompted answer");
+        Check(Tell("Can you speak Tamil?").Contains("தமிழ்"), "spoken language request");
+        Check(spoken.Language("Can you give me an example?", auto) == ConversationLanguage.Tamil,
+            "follow-up retains the chosen language");
+        Check(Tell("கவனம் செலுத்த முடியல").Contains('?') && Tell("ஆமா").Contains("நிமிஷம்"),
+            "Tamil follow-up gives a study tip without starting a timer");
+        Check(spoken.QuickReply("ஆமா", auto) == null, "a follow-up offer is consumed");
+        Check(Tell("Focus panna mudiyala").Contains('?') && Tell("Seri").Contains("nimisham"),
+            "Tanglish speech and reply");
+        Check(Tell("I can’t focus").Contains('?') && Tell("No thanks").Contains("Okay"),
+            "spoken punctuation and a declined offer");
+        Check(Tell("I can't focus").Contains('?') && spoken.QuickReply("Yes, open Chrome", auto) == null,
+            "do not consume an unrelated payload as agreement");
+        spoken.Clear();
+        Check(spoken.QuickReply("Yes please", auto) == null && spoken.Language("why", auto) == ConversationLanguage.English,
+            "clearing context also clears the offer and language");
+        Check(spoken.QuickReply("Can you speak Tamil and explain rainbows?", auto) == null,
+            "language request with an actual question still goes to the model");
         chat.Remember("naalaiku exam irukku", "Enna subject?", auto);
         Check(chat.Language("physics", auto) == ConversationLanguage.Tanglish, "one-word answer keeps language");
         for (int i = 0; i < 8; i++) chat.Remember("Question " + i, "Answer " + i, auto);

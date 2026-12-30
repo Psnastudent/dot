@@ -177,6 +177,7 @@ public partial class PanelWindow
             SkydiveView.Orchestrator.StopAll();
         }
         SkydiveView.RefreshVoiceGate();
+        SkydiveSettingsView.RefreshSampleHint();
         UpdateVoice();
         Audit(prefs.VoiceEnabled ? "Microphone enabled" : "Microphone muted");
         SavePreferences();

@@ -23,6 +23,11 @@ internal static class Program
     {
         try
         {
+            if (args is ["--voice-samples", var folder])
+            {
+                NaturalVoiceChecks.Render(folder);
+                return 0;
+            }
             if (args is ["--control-probe"] or ["--control-fixture"]) return ControlBoundaryChecks.Run(args[0]);
             if (args.Contains("--capture-probe"))
             {
@@ -82,6 +87,7 @@ internal static class Program
             ConversationChecks.Run();
             AudioPipelineChecks.Run();
             TamilVoiceChecks.Run();
+            NaturalVoiceChecks.Run();
             ReviewedImageChecks.Run();
             ComposerIdentityChecks.Run();
             SkydiveWatchChecks.Run();

@@ -36,6 +36,32 @@ internal static class ConversationRoutingChecks
         void Hear(string text) => Finish(engine.SimulateUtteranceAsync(text));
 
         Check(!engine.ConversationMode, "command mode remains the default");
+        Finish(CheckNaturalPhrasing());
+        prefs.Skydive.ContinuousMode = prefs.Skydive.HeadsetInterruption = true;
+        prefs.PrivateMode = false;
+        Check(!engine.HeadsetChatEnabled, "continuous Commands never uses playback audio as a command");
+        Check(engine.SetConversation(true, ConversationLanguage.Auto) && engine.HeadsetChatEnabled, "local chat headset opt-in");
+        prefs.PrivateMode = true;
+        Check(!engine.HeadsetChatEnabled, "private mode disables headset interruption");
+        prefs.PrivateMode = false;
+        prefs.VoiceEnabled = false;
+        Check(!engine.HeadsetChatEnabled, "mute disables headset interruption");
+        prefs.VoiceEnabled = true;
+        engine.LocalAccess = false;
+        Check(!engine.HeadsetChatEnabled, "leaving local mode invalidates the headset turn");
+        engine.LocalAccess = true;
+        Check(engine.SelectProvider("Claude") && !engine.HeadsetChatEnabled, "online chat cannot monitor voice replies");
+        Check(engine.SelectProvider("Local") && engine.HeadsetChatEnabled, "return to local chat");
+        prefs.Skydive.HeadsetInterruption = false;
+        Check(!engine.HeadsetChatEnabled, "disabling headset monitoring invalidates a correction");
+        Check(SkydiveOrchestrator.IsChatCorrection("இன்னும் கொஞ்சம் எளிமையா சொல்லுங்க") &&
+            SkydiveOrchestrator.IsChatCorrection("please explain that another way") &&
+            !SkydiveOrchestrator.IsChatCorrection("switch to commands") &&
+            !SkydiveOrchestrator.IsChatCorrection("start live notes") &&
+            !SkydiveOrchestrator.IsChatCorrection(""), "headset corrections cannot activate a workspace or commands");
+        prefs.Skydive.ContinuousMode = false;
+        prefs.PrivateMode = true;
+        Check(engine.SetConversation(false, ConversationLanguage.Auto), "reset to command mode");
         engine.AskWatchedWindow = (_, _) => throw new Exception("Unexpected Watch question");
         Check(!engine.SetConversation(true, ConversationLanguage.Auto), "cannot take over Watch");
         engine.AskWatchedWindow = null;
@@ -144,6 +170,30 @@ internal static class ConversationRoutingChecks
         Check(model.Turns.Last().SequenceEqual(["Explain the life cycle of a robin."]), "command planner cannot read dialogue");
         Check(!audit.Any(entry => entry.Contains(eclipse) || entry.Contains("violet spiral")), "audit excludes message content");
         Console.WriteLine("PASS bilingual local dialogue, approval isolation, cancellation and history reset");
+    }
+
+    private static async Task CheckNaturalPhrasing()
+    {
+        var spoken = new List<string>();
+        var visible = "";
+        async Task Stream(string input)
+        {
+            spoken.Clear();
+            var reply = new StreamingReply(new TurnDiagnostics(), text => visible = text,
+                text => { spoken.Add(text); return Task.CompletedTask; }, default);
+            // Arbitrary network boundaries, even in decimal numbers and code fences.
+            foreach (char c in input) reply.Report(c.ToString());
+            await reply.CompleteAsync().ConfigureAwait(false);
+            Check(visible == input, "speech formatting leaves the on-screen reply unchanged");
+        }
+        await Stream("Meet with Dr. Devi at 3.15 p.m. today. “Ready yet?”").ConfigureAwait(false);
+        Check(spoken.SequenceEqual(["Meet with Dr. Devi at 3.15 p.m. today.", "“Ready yet?”"]), "honorific, time and closing quote");
+        await Stream("Take a look at https://example.com/a.b first... சரியா?").ConfigureAwait(false);
+        Check(spoken.SequenceEqual(["Take a look at https://example.com/a.b first...", "சரியா?"]), "URLs, ellipses and Tamil punctuation");
+        await Stream("Example ```csharp\nDoNotSpeak();\n``` done.").ConfigureAwait(false);
+        Check(spoken.Count > 0 && spoken.All(s => !s.Contains("DoNotSpeak")), "never read streamed code fences aloud");
+        await Stream(" \n {\"intent\":\"web_search\"}").ConfigureAwait(false);
+        Check(spoken.Count == 0, "structured output stays silent even after empty tokens");
     }
 
     private static void Finish(Task task) => task.WaitAsync(TimeSpan.FromSeconds(8)).GetAwaiter().GetResult();

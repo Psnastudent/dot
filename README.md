@@ -42,6 +42,8 @@ Switch providers from the bottom composer selector without cross-leaking local d
 
 ### 2. Skydive Hands-Free Voice Automation (`Skydive`)
 
+**Voice and conversation**. [Set up KittenTTS](docs/kitten-voice.md) for eight offline English voices. In **Settings → Voice & automation**, choose a spoken voice and use **Preview** or **தமிழ் · Tamil**. Tamil speech uses the separate local Piper pack. Private mode silences both. In **Skydive → Chat only**, try “Tamil la pesu” or “I can’t focus”, then answer the follow-up. Continuous conversation and hands-free interruption are optional.
+
 **Pause and resume a plan** in local Commands mode. Choose **Step once** in a plan preview, or use **Pause plan** while it runs. Run a different command, return to the original app, then choose **Review & resume** to approve only what remains. [Try a two-step example](docs/guide.md#interrupt-and-resume-a-plan).
 
 The local development build includes [Skydive workspaces and a hands-on test guide](docs/skydive-upgrade.md), [review findings](docs/skydive-validation.md) and [speech measurements on the i3](docs/skydive-speech-evidence.md). The linked release and walkthrough above predate this upgrade.

@@ -32,7 +32,7 @@
         <CheckBox x:Name="ContinuousCheck" Content="Continuous conversation (auto-listen after reply)" Margin="0,0,0,6" Click="OptionChanged"/>
         <CheckBox x:Name="PreviewSpeechCheck" Content="Show live speech previews" Margin="0,0,0,6" Click="OptionChanged"/>
         <CheckBox x:Name="InterruptCheck" Content="Let me interrupt with my headset microphone" Margin="0,0,0,4" Click="OptionChanged"/>
-        <TextBlock Style="{StaticResource Muted}" Text="During continuous local conversation, the microphone can listen while Skydive speaks. Use headphones to prevent feedback." Margin="0,0,0,9"/>
+        <TextBlock Style="{StaticResource Muted}" Text="In local Chat only, use headphones to interrupt a spoken reply during continuous conversation." Margin="0,0,0,9"/>
         <DockPanel Margin="0,0,0,5">
           <Button Content="Refresh inputs" Click="RefreshInputsClicked" Padding="9,5" DockPanel.Dock="Right"/>
           <TextBlock Text="Skydive microphone" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -52,8 +52,20 @@
           <ComboBoxItem Content="Strict (loud room / fan)"/>
         </ComboBox>
 
-        <TextBlock Text="Spoken voice" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,4"/>
-        <ComboBox x:Name="VoicePicker" SelectionChanged="VoiceSelectionChanged" Margin="0,0,0,8"/>
+        <Border Background="{DynamicResource Wash}" Padding="12" CornerRadius="14" Margin="0,6,0,8">
+          <StackPanel>
+            <DockPanel Margin="0,0,0,7">
+              <TextBlock Text="On this PC" Foreground="{DynamicResource Accent}" DockPanel.Dock="Right" FontSize="12" VerticalAlignment="Center"/>
+              <TextBlock Text="Spoken voice" FontWeight="SemiBold" FontSize="14"/>
+            </DockPanel>
+            <ComboBox x:Name="VoicePicker" SelectionChanged="VoiceSelectionChanged" AutomationProperties.Name="English voice" Margin="0,0,0,8"/>
+            <WrapPanel>
+              <Button x:Name="PreviewEnglish" Content="Preview" Style="{StaticResource Solid}" Padding="13,6" Click="SampleClicked" Margin="0,0,6,0"/>
+              <Button x:Name="PreviewTamil" Content="தமிழ் · Tamil" Padding="12,6" Click="SampleClicked" AutomationProperties.Name="Preview Tamil voice"/>
+            </WrapPanel>
+            <TextBlock x:Name="VoiceStatus" Style="{StaticResource Muted}" Margin="0,7,0,0" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
         <DockPanel>
           <TextBlock Text="Speed" FontSize="13" Margin="0,0,10,0" VerticalAlignment="Center"/>
           <TextBlock DockPanel.Dock="Right" Text="{Binding ElementName=RateSlider, Path=Value, StringFormat={}{0:0}}" Width="26" TextAlignment="Right" VerticalAlignment="Center"/>

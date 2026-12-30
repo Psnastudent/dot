@@ -55,6 +55,7 @@ internal sealed class SkydiveSpeaker : IDisposable
     internal static IReadOnlyList<string> InstalledVoices()
     {
         var names = new List<string>();
+        if (KittenVoice.IsInstalled) names.AddRange(KittenVoice.Names);
         try
         {
             foreach (var v in WinRtSynth.AllVoices)
@@ -86,8 +87,8 @@ internal sealed class SkydiveSpeaker : IDisposable
 
         string text = raw;
         text = Regex.Replace(text, @"```[\s\S]*?```", " See the code shown on screen. ", RegexOptions.CultureInvariant);
-        text = Regex.Replace(text, @"https?://\S+", "the link", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         text = Regex.Replace(text, @"\[([^\]]+)\]\((?:[^)]+)\)", "$1", RegexOptions.CultureInvariant);
+        text = Regex.Replace(text, @"https?://\S+", "the link", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         text = Regex.Replace(text, @"[`*_~#>]+", "", RegexOptions.CultureInvariant);
         text = Regex.Replace(text, @"(?m)^\s*[-•]\s+", "", RegexOptions.CultureInvariant);
         text = Regex.Replace(text, @"\s+", " ").Trim();
@@ -99,6 +100,54 @@ internal sealed class SkydiveSpeaker : IDisposable
             text = text[..cut].TrimEnd(' ', ',', ';') + "...";
         }
         return text;
+    }
+
+    internal static IEnumerable<string> Phrases(string text)
+    {
+        // Keep short replies together for natural intonation. Bound the number of
+        // phonemes in long paragraphs and avoid cutting numbers at a decimal point.
+        while (text.Length > 170)
+        {
+            int split = -1;
+            for (int i = 169; i >= 36; i--)
+            {
+                if (!char.IsWhiteSpace(text[i])) continue;
+                if (split < 0) split = i;
+                if (text[i - 1] is '.' or '?' or '!' or ';' or ',') { split = i; break; }
+            }
+            if (split < 0) break;
+            yield return text[..split].Trim();
+            text = text[split..].TrimStart();
+        }
+        if (text.Length > 0) yield return text;
+    }
+
+    internal static async Task<short[]?> PrepareEnglishAsync(string text, string? voice, int rate, CancellationToken ct)
+    {
+        if (WindowPrivacy.Enabled || !KittenVoice.Selected(voice) || !KittenVoice.IsInstalled ||
+            ContainsTamil(text) || text.Length > 170) return null;
+        try { return await KittenVoice.SynthesizeAsync(text, voice, rate, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null; // Optional pack missing or incompatible. Windows speech remains available.
+        }
+    }
+
+    internal Task PlayPreparedAsync(short[] pcm, CancellationToken ct) =>
+        RunOutputAsync(token => PlayKittenAsync(pcm, token), ct);
+
+    private async Task PlayKittenAsync(short[] pcm, CancellationToken ct)
+    {
+        byte[] bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(pcm.AsSpan()).ToArray();
+        try
+        {
+            using var data = new MemoryStream(bytes, writable: false);
+            using var wave = new RawSourceWaveStream(data, new WaveFormat(KittenVoice.SampleRate, 16, 1));
+            await PlayAsync(wave, ct).ConfigureAwait(false);
+        }
+        finally { Array.Clear(bytes); }
     }
 
     internal async Task SpeakAsync(string rawText, string? voiceName, int rate, CancellationToken ct)
@@ -211,7 +260,26 @@ internal sealed class SkydiveSpeaker : IDisposable
 
     private async Task SpeakNativeAsync(string text, string? voiceName, int rate, CancellationToken ct)
     {
+        foreach (string part in Phrases(text))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (WindowPrivacy.Enabled) return;
+            var pcm = await PrepareEnglishAsync(part, voiceName, rate, ct).ConfigureAwait(false);
+            if (pcm == null)
+                await SpeakFallbackAsync(part, voiceName, rate, ct).ConfigureAwait(false);
+            else
+            {
+                try { await PlayKittenAsync(pcm, ct).ConfigureAwait(false); }
+                finally { Array.Clear(pcm); }
+            }
+        }
+    }
+
+    private async Task SpeakFallbackAsync(string text, string? voiceName, int rate, CancellationToken ct)
+    {
         bool tamil = ContainsTamil(text);
+        bool playing = false;
+        if (KittenVoice.Selected(voiceName)) voiceName = null;
         try
         {
             if (tamil)
@@ -222,6 +290,7 @@ internal sealed class SkydiveSpeaker : IDisposable
                     try
                     {
                         using var wave = new RawSourceWaveStream(pcm, new WaveFormat(PiperTamil.SampleRate, 16, 1));
+                        playing = true;
                         await PlayAsync(wave, ct).ConfigureAwait(false);
                     }
                     finally { Array.Clear(pcm.GetBuffer()); }
@@ -254,11 +323,12 @@ internal sealed class SkydiveSpeaker : IDisposable
             using var speechStream = await synth.SynthesizeTextToStreamAsync(text).AsTask(ct).ConfigureAwait(false);
             using var netStream = speechStream.AsStreamForRead();
             using var reader = new WaveFileReader(netStream);
+            playing = true;
             await PlayAsync(reader, ct).ConfigureAwait(false);
             return;
         }
         catch (OperationCanceledException) { throw; }
-        catch
+        catch when (!playing)
         {
             if (tamil) return; // Text only if there is no working local Tamil voice.
             // Fallback to SAPI5 if WinRT OneCore audio fails on this session.

@@ -739,6 +739,21 @@ internal static class SkydiveChecks
         panel.UpdateLayout();
         snap("SkydiveSettings");
 
+        panel.SettingsView.ScrollToEnd();
+        panel.UpdateLayout();
+        Check(skydiveSettings.PreviewEnglish.IsVisible && skydiveSettings.PreviewTamil.IsVisible,
+            "voice sample controls in the protected panel");
+        if (KittenVoice.IsInstalled)
+            Check(KittenVoice.Names.All(skydiveSettings.VoicePicker.Items.Contains), "all local English voices listed");
+        snap("VoiceSettings");
+        if (prefs.PrivateMode || WindowPrivacy.Enabled)
+        {
+            Click(skydiveSettings.PreviewEnglish);
+            Check(skydiveSettings.VoiceStatus.Text.Contains("Private mode"), "private preview stays silent");
+        }
+        skydiveSettings.RevealGoogleSection();
+        panel.UpdateLayout();
+
         int prevFocus = prefs.Skydive.VoiceFocus;
         skydiveSettings.VoiceFocusPicker.SelectedIndex = 2;
         skydiveSettings.ContinuousCheck.IsChecked = true;

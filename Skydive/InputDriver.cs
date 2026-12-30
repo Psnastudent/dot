@@ -550,13 +550,24 @@ internal static class InputDriver
         var leftDownPacket = new[] { new InputPacket { Type = InputMouse, Data = new InputUnion { Mouse = new MouseInput { Flags = MouseEventFLeftDown } } } };
         var leftUpPacket = new[] { new InputPacket { Type = InputMouse, Data = new InputUnion { Mouse = new MouseInput { Flags = MouseEventFLeftUp } } } };
 
+        static void PaceMs(double ms, CancellationToken token)
+        {
+            long target = System.Diagnostics.Stopwatch.GetTimestamp() + (long)(System.Diagnostics.Stopwatch.Frequency * ms / 1000.0);
+            while (System.Diagnostics.Stopwatch.GetTimestamp() < target)
+            {
+                token.ThrowIfCancellationRequested();
+                Thread.SpinWait(200);
+                Thread.Yield();
+            }
+        }
+
         bool buttonHeld = false;
         try
         {
             if (SendInput(1, leftDownPacket, Marshal.SizeOf<InputPacket>()) != 1)
                 throw new InvalidOperationException("Windows blocked mouse drawing input.");
             buttonHeld = true;
-            Thread.Sleep(8);
+            PaceMs(6, ct);
 
             int mismatchCount = 0;
             Point prev = start;
@@ -566,7 +577,7 @@ internal static class InputDriver
                 double dx = next.X - prev.X;
                 double dy = next.Y - prev.Y;
                 double dist = Math.Sqrt(dx * dx + dy * dy);
-                int segSteps = Math.Max(1, (int)Math.Ceiling(dist / 22.0));
+                int segSteps = Math.Max(1, (int)Math.Ceiling(dist / 26.0));
                 for (int s = 1; s <= segSteps; s++)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -575,12 +586,12 @@ internal static class InputDriver
                     int ix = prev.X + (int)Math.Round(dx * s / segSteps);
                     int iy = prev.Y + (int)Math.Round(dy * s / segSteps);
                     SendMouseMoveAbsolute(ix, iy);
-                    Thread.Sleep(2);
+                    PaceMs(1.8, ct);
                     if (GetCursorPos(out var curPt) &&
                         (Math.Abs(curPt.X - ix) > 64 || Math.Abs(curPt.Y - iy) > 64) &&
                         (Math.Abs(curPt.X - prev.X) > 64 || Math.Abs(curPt.Y - prev.Y) > 64))
                     {
-                        if (++mismatchCount >= 2)
+                        if (++mismatchCount >= 3)
                             throw new InvalidOperationException("Paused because your pointer moved (user takeover).");
                     }
                     else
@@ -589,16 +600,15 @@ internal static class InputDriver
                     }
                 }
                 prev = next;
-                Thread.Sleep(2);
             }
-            Thread.Sleep(6);
+            PaceMs(4, ct);
         }
         finally
         {
             if (buttonHeld)
                 SendInput(1, leftUpPacket, Marshal.SizeOf<InputPacket>());
         }
-        Thread.Sleep(8);
+        PaceMs(5, ct);
     }
 
     private static void SendMouseMoveAbsolute(int x, int y)

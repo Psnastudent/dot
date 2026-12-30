@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using Dot.Google;
@@ -20,12 +21,15 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
     private Func<bool> isClassicGoogleBusy = () => false;
     private Action stopScreenWatch = () => { };
     private CancellationTokenSource? googleSignInCts;
+    private CancellationTokenSource? preview;
+    internal Func<bool, CancellationToken, Task<string>>? PlaySample;
     private bool initializing;
     private bool disposed;
 
     public SkydiveSettingsView()
     {
         InitializeComponent();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) preview?.Cancel(); else RefreshSampleHint(); };
     }
 
     internal bool IsGoogleBusy => googleSignInCts != null;
@@ -68,6 +72,7 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
             VoicePicker.SelectedIndex = 0;
 
         initializing = false;
+        RefreshSampleHint();
         RefreshGoogleCard();
     }
 
@@ -218,6 +223,7 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
         prefs.Skydive.HeadsetInterruption = InterruptCheck.IsChecked == true;
         prefs.Skydive.SpeakReplies = SpeakRepliesCheck.IsChecked == true;
         if (!prefs.Skydive.SpeakReplies) SilenceRequested?.Invoke();
+        RefreshSampleHint();
         prefs.Skydive.AllowDesktopControl = DesktopControlCheck.IsChecked == true;
         prefs.Skydive.AutoQueryOnlineProviders = AutoOnlineApiCheck.IsChecked == true;
         prefs.Skydive.WakeToSkydive = WakeSkydiveCheck.IsChecked == true;
@@ -261,8 +267,48 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
     private void VoiceSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (initializing || prefs == null || VoicePicker.SelectedItem is not string v) return;
+        preview?.Cancel();
         prefs.Skydive.VoiceName = v;
+        RefreshSampleHint();
         savePrefs();
+    }
+
+    internal void RefreshSampleHint()
+    {
+        if (prefs == null || disposed || VoiceStatus == null) return;
+        if (prefs.PrivateMode || !prefs.VoiceEnabled || !prefs.Skydive.SpeakReplies) preview?.Cancel();
+        VoiceStatus.Text = prefs.PrivateMode ? "Private mode is on. Spoken replies and samples are silent."
+            : !prefs.VoiceEnabled || !prefs.Skydive.SpeakReplies ? "Enable voice and spoken replies to preview."
+            : KittenVoice.Selected(prefs.Skydive.VoiceName) && KittenVoice.IsInstalled
+            ? "KittenTTS for English. Tamil uses its own local voice." : "Windows voice for English. Tamil uses its own local voice.";
+    }
+
+    private async void SampleClicked(object sender, RoutedEventArgs e)
+    {
+        if (preview != null) { preview.Cancel(); return; }
+        if (PlaySample == null || disposed) return;
+        using var source = preview = new CancellationTokenSource();
+        bool tamil = sender == PreviewTamil;
+        var button = tamil ? PreviewTamil : PreviewEnglish;
+        var other = tamil ? PreviewEnglish : PreviewTamil;
+        var label = button.Content;
+        button.Content = "Stop";
+        other.IsEnabled = false;
+        VoiceStatus.Text = "Preparing the local sample…";
+        try
+        {
+            var result = await PlaySample(tamil, source.Token);
+            if (!disposed && !source.IsCancellationRequested) VoiceStatus.Text = result;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { if (!disposed) VoiceStatus.Text = "Check the selected voice and audio device."; }
+        finally
+        {
+            preview = null;
+            button.Content = label;
+            other.IsEnabled = true;
+            if (source.IsCancellationRequested) RefreshSampleHint();
+        }
     }
 
     private void RateChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -276,6 +322,7 @@ public partial class SkydiveSettingsView : UserControl, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        preview?.Cancel();
         try { googleSignInCts?.Cancel(); } catch (ObjectDisposedException) { }
     }
 }

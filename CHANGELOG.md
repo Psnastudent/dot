@@ -2,6 +2,15 @@
 
 All notable releases of **Dot for Windows** are documented here.
 
+## v1.13.0 — Skydive conversation and offline voices
+
+- Eight optional English KittenTTS voices run locally on CPU. The default install uses Nano INT8. Existing Windows voice selections, Tamil Piper and Private mode remain available.
+- Voice settings include English and Tamil samples, a Stop button and the existing speed control. Samples respect mute and Private mode.
+- Local conversation understands more spoken language switches and short follow-ups. Built-in Tanglish replies can use Tamil pronunciation while keeping the romanized text on screen.
+- Speech waits for phrase boundaries and prepares the next phrase during playback. Automatic headset interruption is restricted to continuous local Chat. Commands retain explicit plan interruption.
+- Upgraded `PaintDrawer` illustrations (`scenery`, `elephant`, `house`, `car`, `flower`, `butterfly`, `tree`, `mountain`, `cat`, `fish`, `bird`, `boat`, `rocket`, `apple`, `sun`, `star`, `heart`, `smiley`) to cleaner artist-style multi-color stroke-by-stroke line work inside Microsoft Paint: smooth scalloped foliage lobes, curved leaf/bark/belly contour shading, hidden-line-clipped alpine peaks and sun, centered lake reflections, fastback car proportions, and zero pasted images.
+- Replaced timer-quantized `Thread.Sleep(2)` inner-loop pacing inside `InputDriver.DragStroke` with `Stopwatch`-based `PaceMs(...)` so detailed MS Paint drawings complete smoothly while preserving foreground-focus, cancellation, and pointer-takeover stops.
+
 ## v1.12.4 — Detailed Multi-Color Stroke-by-Stroke Paint Drawings
 - **True In-Paint Multi-Color Drawing (`PaintDrawer`, `InputDriver`)**: Draws detailed, organic, cross-hatched artwork live **stroke-by-stroke inside Microsoft Paint** using Paint's real `Brush` and `Pencil` tools and cached UIA color swatches (`Black`, `Gray`, `Dark red`, `Red`, `Orange`, `Gold`, `Yellow`, `Light yellow`, `Green`, `Turquoise`, `Light turquoise`, `Blue-gray`, `Indigo`, `Brown`) — no image or photo pasting.
 - **Upgraded Realistic Sketch Recipes (`PaintDrawer`)**: Rebuilt `scenery`, `elephant`, `house`, `car`, `flower`, `tree`, `butterfly`, `mountain`, `cat`, `fish`, `bird`, `boat`, `rocket`, `apple`, `sun`, `star`, `heart`, `smiley`, and geometry with smooth cubic-Bézier contours, shadow cross-hatching, snow caps, river ripples, bark texture, roof shingles, window glare, alloy wheel spokes, and color override support.
