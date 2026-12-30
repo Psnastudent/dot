@@ -137,9 +137,15 @@ internal static class ControlBoundaryChecks
                 UiInspector.VerifyTargetStillPresent(hwnd, resized, out _), "resized control");
             uint initialDpi = GetDpiForWindow(hwnd);
             bool anotherDisplay = Command("display") == "changed";
-            var after = Observe().Controls.Single(t => t.Label == Settings);
-            Check(after.Bounds != resized.Bounds && !UiInspector.TryInvokeControl(hwnd, resized) &&
-                UiInspector.VerifyTargetStillPresent(hwnd, after, out _), "window relocation");
+            // Window position and UIA hit-testing can settle on different frames.
+            // Poll only the read-only fixture observation. Never retry an invocation.
+            ScreenTarget after = resized;
+            Check(SpinWait.SpinUntil(() =>
+            {
+                after = Observe().Controls.Single(t => t.Label == Settings);
+                return after.Bounds != resized.Bounds && UiInspector.VerifyTargetStillPresent(hwnd, after, out _);
+            }, 1500), $"new location did not settle (foreground={GetForegroundWindow() == hwnd}, moved={after.Bounds != resized.Bounds})");
+            Check(!UiInspector.TryInvokeControl(hwnd, resized), "reject the original target after relocation");
             Check(after.Display != null && anotherDisplay == (after.Display.Monitor != display.Monitor),
                 "monitor identity follows the relocated fixture");
             Console.WriteLine(anotherDisplay

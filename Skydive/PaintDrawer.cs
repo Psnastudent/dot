@@ -13,7 +13,13 @@ using Point = System.Drawing.Point;
 
 namespace Dot.Skydive;
 
-/// <summary>Draws structured figures on Microsoft Paint's canvas using UIA bounds detection and safe pointer strokes.</summary>
+/// <summary>A single real stroke drawn live in Microsoft Paint with a specific MS Paint tool and swatch color.</summary>
+internal sealed record ColoredStroke(string Color, bool UseBrush, Point[] Points);
+
+/// <summary>
+/// Draws detailed, multi-color, hatched hand-drawn sketches directly inside Microsoft Paint
+/// using real Paint Brush/Pencil tools, cached UIA color swatch clicks, and safe bounded pointer drags.
+/// </summary>
 internal static class PaintDrawer
 {
     private static readonly string[] KnownShapes =
@@ -24,7 +30,8 @@ internal static class PaintDrawer
 
     private static readonly string[] KnownColors =
     [
-        "Dark red", "Blue-gray", "Light yellow", "Black", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Brown", "Gray"
+        "Dark red", "Blue-gray", "Light gray", "Light yellow", "Light turquoise",
+        "Black", "Gray", "Red", "Orange", "Gold", "Yellow", "Green", "Turquoise", "Indigo", "Purple", "Brown"
     ];
 
     internal static bool IsKnownShape(string subject) => NormalizeShape(subject) != null;
@@ -84,283 +91,636 @@ internal static class PaintDrawer
         return (cleanSubject, chosenColor);
     }
 
-    internal static IReadOnlyList<Point[]> BuildCanvasStrokes(string subject, Rectangle safeCanvasBounds)
+    internal static IReadOnlyList<Point[]> BuildCanvasStrokes(string subject, Rectangle safeCanvasBounds) =>
+        BuildColoredStrokes(subject, safeCanvasBounds).Select(s => s.Points).ToArray();
+
+    internal static IReadOnlyList<ColoredStroke> BuildColoredStrokes(
+        string subject,
+        Rectangle safeCanvasBounds,
+        string requestedColor = "")
     {
         string shape = NormalizeShape(subject) ?? throw new InvalidOperationException(
-            $"Paint is open. Try saying 'draw a house', 'draw a star', 'draw a circle', 'draw a square', 'draw a triangle', 'draw a tree', 'draw a heart', or 'draw a smiley'.");
+            "Paint is open. Try 'draw natural scenery', 'draw an elephant', 'draw a house', 'draw a car', 'draw a flower', or 'draw a tree'.");
 
+        bool wideScene = shape is "scenery" or "mountain" or "house" or "car" or "boat";
         int w = Math.Max(40, safeCanvasBounds.Width);
         int h = Math.Max(40, safeCanvasBounds.Height);
-        int side = Math.Min(w, h);
-        int originX = safeCanvasBounds.X + (w - side) / 2;
-        int originY = safeCanvasBounds.Y + (h - side) / 2;
+        double boxW = wideScene ? w : Math.Min(w, h);
+        double boxH = wideScene ? h : Math.Min(w, h);
+        double ox = safeCanvasBounds.X + (w - boxW) / 2.0;
+        double oy = safeCanvasBounds.Y + (h - boxH) / 2.0;
 
         Point Map(double nx, double ny) => new(
-            Math.Clamp(originX + (int)Math.Round(nx * side), safeCanvasBounds.Left, safeCanvasBounds.Right - 1),
-            Math.Clamp(originY + (int)Math.Round(ny * side), safeCanvasBounds.Top, safeCanvasBounds.Bottom - 1));
+            Math.Clamp((int)Math.Round(ox + nx * boxW), safeCanvasBounds.Left, safeCanvasBounds.Right - 1),
+            Math.Clamp((int)Math.Round(oy + ny * boxH), safeCanvasBounds.Top, safeCanvasBounds.Bottom - 1));
 
         Point[] Poly(params (double X, double Y)[] pts) => pts.Select(p => Map(p.X, p.Y)).ToArray();
 
-        Point[] Circle(double cx, double cy, double r, int segments = 32)
+        Point[] Bezier(double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3, int steps = 16)
         {
-            var pts = new Point[segments + 1];
-            for (int i = 0; i <= segments; i++)
+            var pts = new Point[steps + 1];
+            for (int i = 0; i <= steps; i++)
             {
-                double a = (2.0 * Math.PI * i) / segments;
-                pts[i] = Map(cx + r * Math.Cos(a), cy + r * Math.Sin(a));
+                double t = (double)i / steps, u = 1.0 - t;
+                double x = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3;
+                double y = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3;
+                pts[i] = Map(x, y);
             }
             return pts;
         }
 
-        Point[] Ellipse(double cx, double cy, double rx, double ry, int segments = 32)
+        Point[] Arc(double cx, double cy, double rx, double ry, double startDeg, double endDeg, int steps = 20)
         {
-            var pts = new Point[segments + 1];
-            for (int i = 0; i <= segments; i++)
+            var pts = new Point[steps + 1];
+            for (int i = 0; i <= steps; i++)
             {
-                double a = (2.0 * Math.PI * i) / segments;
+                double a = (startDeg + (endDeg - startDeg) * i / steps) * Math.PI / 180.0;
                 pts[i] = Map(cx + rx * Math.Cos(a), cy + ry * Math.Sin(a));
             }
             return pts;
         }
 
-        Point[] Arc(double cx, double cy, double r, double startRad, double endRad, int segments = 16)
+        Point[] Ellipse(double cx, double cy, double rx, double ry, int steps = 28) =>
+            Arc(cx, cy, rx, ry, 0, 360, steps);
+
+        var strokes = new List<ColoredStroke>(96);
+        string overrideCol = string.IsNullOrWhiteSpace(requestedColor) ? "" : requestedColor;
+        void Add(string color, bool brush, params Point[] pts)
         {
-            var pts = new Point[segments + 1];
-            for (int i = 0; i <= segments; i++)
+            if (pts.Length >= 2) strokes.Add(new ColoredStroke(color, brush, pts));
+        }
+        void AddMain(string defaultColor, bool brush, params Point[] pts) =>
+            Add(overrideCol.Length > 0 ? overrideCol : defaultColor, brush, pts);
+
+        void HatchLine(string color, double x0, double y0, double x1, double y1, int count, double dx, double dy)
+        {
+            for (int i = 0; i < count; i++)
             {
-                double a = startRad + (endRad - startRad) * i / segments;
-                pts[i] = Map(cx + r * Math.Cos(a), cy + r * Math.Sin(a));
+                double t = count == 1 ? 0.5 : (double)i / (count - 1);
+                double sx = x0 + (x1 - x0) * t;
+                double sy = y0 + (y1 - y0) * t;
+                Add(color, false, Map(sx, sy), Map(sx + dx, sy + dy));
             }
-            return pts;
         }
 
-        return shape switch
+        void DrawSketchCloud(double cx, double cy, double cw, double ch)
         {
-            "house" =>
-            [
-                // Outer house walls
-                Poly((0.24, 0.45), (0.24, 0.88), (0.76, 0.88), (0.76, 0.45), (0.24, 0.45)),
-                // Pitched roof with slight eaves overhang
-                Poly((0.17, 0.46), (0.50, 0.14), (0.83, 0.46), (0.17, 0.46)),
-                // Chimney
-                Poly((0.64, 0.27), (0.64, 0.15), (0.72, 0.15), (0.72, 0.35)),
-                // Front door
-                Poly((0.43, 0.88), (0.43, 0.64), (0.57, 0.64), (0.57, 0.88)),
-                // Left window frame & panes
-                Poly((0.28, 0.54), (0.38, 0.54), (0.38, 0.67), (0.28, 0.67), (0.28, 0.54)),
-                Poly((0.33, 0.54), (0.33, 0.67)),
-                Poly((0.28, 0.605), (0.38, 0.605)),
-                // Right window frame & panes
-                Poly((0.62, 0.54), (0.72, 0.54), (0.72, 0.67), (0.62, 0.67), (0.62, 0.54)),
-                Poly((0.67, 0.54), (0.67, 0.67)),
-                Poly((0.62, 0.605), (0.72, 0.605)),
-                // Ground baseline
-                Poly((0.12, 0.88), (0.88, 0.88))
-            ],
-            "star" =>
-            [
-                BuildStar(Map)
-            ],
-            "circle" =>
-            [
-                Circle(0.5, 0.5, 0.34)
-            ],
-            "oval" =>
-            [
-                Ellipse(0.5, 0.5, 0.38, 0.24)
-            ],
-            "square" =>
-            [
-                Poly((0.22, 0.22), (0.78, 0.22), (0.78, 0.78), (0.22, 0.78), (0.22, 0.22))
-            ],
-            "rectangle" =>
-            [
-                Poly((0.15, 0.28), (0.85, 0.28), (0.85, 0.72), (0.15, 0.72), (0.15, 0.28))
-            ],
-            "triangle" =>
-            [
-                Poly((0.50, 0.16), (0.84, 0.82), (0.16, 0.82), (0.50, 0.16))
-            ],
-            "heart" =>
-            [
-                BuildHeart(Map)
-            ],
-            "smiley" =>
-            [
-                Circle(0.50, 0.50, 0.35),
-                Circle(0.37, 0.40, 0.04, 12),
-                Circle(0.63, 0.40, 0.04, 12),
-                Arc(0.50, 0.48, 0.20, 0.2 * Math.PI, 0.8 * Math.PI, 16)
-            ],
-            "tree" =>
-            [
-                Poly((0.44, 0.88), (0.44, 0.56), (0.56, 0.56), (0.56, 0.88), (0.44, 0.88)),
-                Circle(0.50, 0.38, 0.22, 28),
-                Circle(0.36, 0.45, 0.14, 20),
-                Circle(0.64, 0.45, 0.14, 20)
-            ],
-            "sun" => BuildSun(Map, Circle),
-            "elephant" =>
-            [
-                Ellipse(0.46, 0.52, 0.26, 0.18, 28),
-                Circle(0.71, 0.43, 0.115, 22),
-                Ellipse(0.64, 0.44, 0.075, 0.105, 18),
-                Poly((0.81, 0.44), (0.88, 0.54), (0.89, 0.68), (0.84, 0.74), (0.79, 0.71), (0.82, 0.64), (0.80, 0.53)),
-                Poly((0.77, 0.52), (0.86, 0.54), (0.89, 0.50)),
-                Poly((0.26, 0.63), (0.26, 0.86), (0.33, 0.86), (0.33, 0.67)),
-                Poly((0.37, 0.66), (0.37, 0.86), (0.44, 0.86), (0.44, 0.68)),
-                Poly((0.52, 0.67), (0.52, 0.86), (0.59, 0.86), (0.59, 0.65)),
-                Poly((0.63, 0.63), (0.63, 0.86), (0.70, 0.86), (0.70, 0.55)),
-                Poly((0.20, 0.49), (0.14, 0.63), (0.12, 0.68)),
-                Circle(0.75, 0.39, 0.018, 10)
-            ],
-            "flower" => BuildFlower(Map, Circle),
-            "car" =>
-            [
-                Poly((0.14, 0.66), (0.14, 0.50), (0.30, 0.48), (0.39, 0.31), (0.66, 0.31), (0.76, 0.48), (0.88, 0.51), (0.88, 0.66), (0.14, 0.66)),
-                Poly((0.33, 0.47), (0.41, 0.35), (0.64, 0.35), (0.72, 0.47), (0.33, 0.47)),
-                Poly((0.52, 0.35), (0.52, 0.47)),
-                Circle(0.31, 0.69, 0.08, 20),
-                Circle(0.71, 0.69, 0.08, 20)
-            ],
-            "fish" =>
-            [
-                Ellipse(0.46, 0.50, 0.25, 0.14, 28),
-                Poly((0.69, 0.50), (0.86, 0.35), (0.86, 0.65), (0.69, 0.50)),
-                Poly((0.40, 0.37), (0.48, 0.26), (0.55, 0.37)),
-                Circle(0.28, 0.47, 0.025, 12),
-                Arc(0.26, 0.52, 0.06, 0.1 * Math.PI, 0.7 * Math.PI, 10)
-            ],
-            "cat" =>
-            [
-                Circle(0.50, 0.36, 0.14, 24),
-                Poly((0.38, 0.27), (0.37, 0.14), (0.46, 0.23)),
-                Poly((0.62, 0.27), (0.63, 0.14), (0.54, 0.23)),
-                Ellipse(0.50, 0.65, 0.16, 0.19, 24),
-                Poly((0.65, 0.74), (0.79, 0.66), (0.83, 0.50), (0.79, 0.42)),
-                Circle(0.45, 0.34, 0.02, 10),
-                Circle(0.55, 0.34, 0.02, 10),
-                Poly((0.48, 0.39), (0.52, 0.39), (0.50, 0.42), (0.48, 0.39))
-            ],
-            "bird" =>
-            [
-                Ellipse(0.47, 0.56, 0.20, 0.13, 24),
-                Circle(0.66, 0.41, 0.09, 20),
-                Poly((0.75, 0.40), (0.84, 0.43), (0.75, 0.45)),
-                Poly((0.28, 0.55), (0.14, 0.46), (0.18, 0.60), (0.28, 0.55)),
-                Arc(0.48, 0.50, 0.14, 0.9 * Math.PI, 1.9 * Math.PI, 14),
-                Poly((0.45, 0.69), (0.45, 0.84)),
-                Poly((0.53, 0.69), (0.53, 0.84)),
-                Circle(0.68, 0.39, 0.018, 8)
-            ],
-            "boat" =>
-            [
-                Poly((0.18, 0.60), (0.82, 0.60), (0.71, 0.78), (0.29, 0.78), (0.18, 0.60)),
-                Poly((0.50, 0.60), (0.50, 0.20)),
-                Poly((0.50, 0.22), (0.75, 0.54), (0.50, 0.54)),
-                Poly((0.50, 0.28), (0.31, 0.54), (0.50, 0.54)),
-                Poly((0.12, 0.82), (0.30, 0.79), (0.50, 0.83), (0.70, 0.79), (0.88, 0.82))
-            ],
-            "rocket" =>
-            [
-                Poly((0.50, 0.12), (0.61, 0.32), (0.61, 0.70), (0.39, 0.70), (0.39, 0.32), (0.50, 0.12)),
-                Poly((0.39, 0.58), (0.26, 0.76), (0.39, 0.70)),
-                Poly((0.61, 0.58), (0.74, 0.76), (0.61, 0.70)),
-                Circle(0.50, 0.42, 0.06, 16),
-                Poly((0.43, 0.70), (0.50, 0.88), (0.57, 0.70))
-            ],
-            "mountain" =>
-            [
-                Poly((0.12, 0.82), (0.38, 0.28), (0.64, 0.82), (0.12, 0.82)),
-                Poly((0.46, 0.82), (0.68, 0.38), (0.88, 0.82), (0.46, 0.82)),
-                Poly((0.31, 0.42), (0.38, 0.46), (0.45, 0.42)),
-                Circle(0.80, 0.22, 0.08, 18)
-            ],
-            "apple" =>
-            [
-                BuildApple(Map),
-                Poly((0.50, 0.28), (0.52, 0.16)),
-                Ellipse(0.59, 0.20, 0.07, 0.035, 14)
-            ],
-            "butterfly" =>
-            [
-                Ellipse(0.50, 0.52, 0.04, 0.24, 18),
-                Ellipse(0.32, 0.40, 0.16, 0.13, 20),
-                Ellipse(0.68, 0.40, 0.16, 0.13, 20),
-                Ellipse(0.35, 0.62, 0.13, 0.11, 18),
-                Ellipse(0.65, 0.62, 0.13, 0.11, 18),
-                Poly((0.48, 0.29), (0.40, 0.17)),
-                Poly((0.52, 0.29), (0.60, 0.17))
-            ],
-            "scenery" => BuildScenery(Map, Arc),
-            _ => [Poly((0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75), (0.25, 0.25))]
-        };
-    }
-
-    private static Point[][] BuildScenery(
-        Func<double, double, Point> map,
-        Func<double, double, double, double, double, int, Point[]> arc)
-    {
-        return
-        [
-            // Layered horizon frame baseline
-            [map(0.06, 0.58), map(0.94, 0.58)],
-            // Rising sun nestled between the mountain peaks + 5 gentle rays
-            arc(0.50, 0.45, 0.09, Math.PI, 2.0 * Math.PI, 18),
-            [map(0.50, 0.33), map(0.50, 0.26)],
-            [map(0.41, 0.37), map(0.36, 0.32)],
-            [map(0.59, 0.37), map(0.64, 0.32)],
-            [map(0.38, 0.43), map(0.32, 0.41)],
-            [map(0.62, 0.43), map(0.68, 0.41)],
-            // Left and right mountain peaks + ridge
-            [map(0.06, 0.58), map(0.28, 0.24), map(0.50, 0.58)],
-            [map(0.38, 0.58), map(0.66, 0.20), map(0.94, 0.58)],
-            // Snow-cap zigzags
-            [map(0.22, 0.33), map(0.26, 0.36), map(0.30, 0.33), map(0.34, 0.36)],
-            [map(0.58, 0.31), map(0.63, 0.34), map(0.68, 0.30), map(0.73, 0.33)],
-            // Winding river from the valley toward foreground
-            [map(0.45, 0.58), map(0.36, 0.68), map(0.44, 0.78), map(0.30, 0.90)],
-            [map(0.53, 0.58), map(0.47, 0.69), map(0.58, 0.79), map(0.48, 0.90)],
-            // Foreground hill on the right
-            [map(0.60, 0.90), map(0.72, 0.76), map(0.86, 0.73), map(0.94, 0.77)],
-            // Tree on right bank (trunk + canopy)
-            [map(0.79, 0.75), map(0.79, 0.56)],
-            [map(0.82, 0.75), map(0.82, 0.56)],
-            arc(0.805, 0.50, 0.085, 0.0, 2.0 * Math.PI, 20),
-            // Two birds flying in sky
-            [map(0.14, 0.19), map(0.18, 0.16), map(0.21, 0.20), map(0.24, 0.16), map(0.28, 0.19)],
-            [map(0.33, 0.14), map(0.36, 0.12), map(0.38, 0.15), map(0.40, 0.12), map(0.43, 0.14)]
-        ];
-    }
-
-    private static Point[] BuildApple(Func<double, double, Point> map)
-    {
-        const int n = 36;
-        var pts = new Point[n + 1];
-        for (int i = 0; i <= n; i++)
-        {
-            double a = 2.0 * Math.PI * i / n;
-            double r = 0.24 + 0.05 * Math.Cos(2 * a) + 0.04 * Math.Sin(a);
-            pts[i] = map(0.5 + r * Math.Cos(a), 0.55 + r * Math.Sin(a));
+            // Connected billowing top arc sequence + gentle closed underside curve
+            Add("Blue-gray", false,
+                [
+                    .. Arc(cx - cw * 0.30, cy + ch * 0.04, cw * 0.16, ch * 0.30, 170, 285, 7),
+                    .. Arc(cx - cw * 0.02, cy - ch * 0.08, cw * 0.22, ch * 0.42, 195, 345, 9),
+                    .. Arc(cx + cw * 0.28, cy + ch * 0.04, cw * 0.17, ch * 0.29, 245, 370, 7)
+                ]);
+            Add("Gray", false, Bezier(cx - cw * 0.46, cy + ch * 0.10, cx - cw * 0.16, cy + ch * 0.20, cx + cw * 0.16, cy + ch * 0.20, cx + cw * 0.45, cy + ch * 0.09, 10));
         }
-        return pts;
-    }
 
-    private static Point[][] BuildFlower(Func<double, double, Point> map, Func<double, double, double, int, Point[]> circle)
-    {
-        var list = new List<Point[]>(9)
+        void DrawSketchPine(double x, double baseY, double height, string foliageCol)
         {
-            new[] { map(0.50, 0.48), map(0.50, 0.88) },
-            new[] { map(0.50, 0.72), map(0.36, 0.64), map(0.46, 0.67) },
-            new[] { map(0.50, 0.75), map(0.64, 0.67), map(0.54, 0.70) },
-            circle(0.50, 0.36, 0.07, 18)
-        };
-        for (int i = 0; i < 6; i++)
-        {
-            double a = i * Math.PI / 3.0;
-            list.Add(circle(0.50 + 0.13 * Math.Cos(a), 0.36 + 0.13 * Math.Sin(a), 0.07, 16));
+            Add("Brown", true, Map(x, baseY), Map(x, baseY - height * 0.18));
+            for (int tier = 0; tier < 3; tier++)
+            {
+                double topY = baseY - height * (0.48 + tier * 0.20);
+                double botY = baseY - height * (0.16 + tier * 0.20);
+                double hw = height * (0.17 - tier * 0.04);
+                Add(foliageCol, tier == 0, Poly(
+                    (x, topY),
+                    (x - hw, botY),
+                    (x, botY - height * 0.045),
+                    (x + hw, botY),
+                    (x, topY)));
+            }
         }
-        return [.. list];
+
+        void DrawSketchHeroTree(double x, double baseY, double height, bool withRoots = true)
+        {
+            // Curved tapered trunk sides + roots
+            Add("Brown", true, Bezier(x - height * 0.075, baseY, x - height * 0.032, baseY - height * 0.16, x - height * 0.026, baseY - height * 0.34, x - height * 0.018, baseY - height * 0.50, 12));
+            Add("Brown", true, Bezier(x + height * 0.085, baseY, x + height * 0.036, baseY - height * 0.16, x + height * 0.028, baseY - height * 0.34, x + height * 0.022, baseY - height * 0.50, 12));
+            if (withRoots)
+            {
+                Add("Brown", false, Bezier(x - height * 0.075, baseY, x - height * 0.12, baseY + height * 0.018, x - height * 0.15, baseY + height * 0.028, x - height * 0.17, baseY + height * 0.032, 6));
+                Add("Brown", false, Bezier(x + height * 0.085, baseY, x + height * 0.13, baseY + height * 0.018, x + height * 0.16, baseY + height * 0.028, x + height * 0.18, baseY + height * 0.032, 6));
+            }
+            // Branching limbs reaching into crown
+            Add("Brown", true, Bezier(x - height * 0.010, baseY - height * 0.36, x - height * 0.06, baseY - height * 0.44, x - height * 0.10, baseY - height * 0.49, x - height * 0.13, baseY - height * 0.54, 7));
+            Add("Brown", true, Bezier(x + height * 0.012, baseY - height * 0.38, x + height * 0.06, baseY - height * 0.46, x + height * 0.10, baseY - height * 0.51, x + height * 0.14, baseY - height * 0.56, 7));
+            // Subtle vertical bark grain lines strictly inside trunk
+            Add("Gray", false, Bezier(x - height * 0.012, baseY - height * 0.06, x - height * 0.008, baseY - height * 0.20, x - height * 0.004, baseY - height * 0.32, x - height * 0.004, baseY - height * 0.43, 6));
+            Add("Gray", false, Bezier(x + height * 0.024, baseY - height * 0.06, x + height * 0.018, baseY - height * 0.22, x + height * 0.014, baseY - height * 0.34, x + height * 0.012, baseY - height * 0.44, 6));
+
+            // Single continuous scalloped outer foliage crown (no floating detached arcs!)
+            double cy = baseY - height * 0.65;
+            Point[] crown =
+            [
+                .. Arc(x - height * 0.11, cy + height * 0.11, height * 0.11, height * 0.085, 85, 225, 8),
+                .. Arc(x - height * 0.16, cy - height * 0.01, height * 0.10, height * 0.095, 130, 265, 8),
+                .. Arc(x - height * 0.07, cy - height * 0.11, height * 0.11, height * 0.095, 165, 295, 8),
+                .. Arc(x + height * 0.05, cy - height * 0.12, height * 0.12, height * 0.100, 195, 345, 9),
+                .. Arc(x + height * 0.16, cy - height * 0.01, height * 0.10, height * 0.095, 275, 415, 8),
+                .. Arc(x + height * 0.11, cy + height * 0.11, height * 0.11, height * 0.085, 315, 460, 8),
+                .. Arc(x + height * 0.00, cy + height * 0.14, height * 0.12, height * 0.065, 15, 165, 7)
+            ];
+            Add("Green", true, crown);
+            // Soft inner scalloped leaf cluster curls inside canopy
+            Add("Green", false, Arc(x - height * 0.09, cy - height * 0.01, height * 0.065, height * 0.045, 15, 165, 7));
+            Add("Green", false, Arc(x + height * 0.08, cy - height * 0.02, height * 0.065, height * 0.045, 15, 165, 7));
+            Add("Green", false, Arc(x - height * 0.01, cy + height * 0.05, height * 0.075, height * 0.045, 15, 165, 7));
+            Add("Turquoise", false, Arc(x + height * 0.02, cy - height * 0.07, height * 0.065, height * 0.038, 195, 345, 7));
+        }
+
+        switch (shape)
+        {
+            case "scenery":
+            {
+                // Layer 1: Clouds & gliding birds
+                DrawSketchCloud(0.18, 0.18, 0.18, 0.09);
+                DrawSketchCloud(0.76, 0.16, 0.21, 0.10);
+                DrawSketchCloud(0.55, 0.25, 0.13, 0.065);
+                Add("Black", false, Poly((0.28, 0.24), (0.30, 0.22), (0.32, 0.245), (0.34, 0.22), (0.36, 0.24)));
+                Add("Black", false, Poly((0.37, 0.20), (0.388, 0.185), (0.402, 0.205), (0.418, 0.185), (0.434, 0.20)));
+                Add("Black", false, Poly((0.63, 0.22), (0.648, 0.205), (0.662, 0.225), (0.678, 0.205), (0.695, 0.22)));
+
+                // Layer 2: Rising sun between peaks + alternating sunbeams
+                Add("Orange", true, Arc(0.49, 0.45, 0.055, 0.088, 180, 360, 18));
+                Add("Yellow", false, Arc(0.49, 0.45, 0.064, 0.100, 185, 355, 16));
+                for (int i = 0; i < 7; i++)
+                {
+                    double a = (198 + i * 24) * Math.PI / 180.0;
+                    double r0 = 0.075, r1 = i % 2 == 0 ? 0.125 : 0.102;
+                    Add("Gold", false, Map(0.49 + r0 * Math.Cos(a), 0.45 + r0 * 1.45 * Math.Sin(a)),
+                        Map(0.49 + r1 * Math.Cos(a), 0.45 + r1 * 1.45 * Math.Sin(a)));
+                }
+
+                // Layer 3: Distant ridge + twin sharp alpine peaks meeting cleanly at valley notch (no X overlap!)
+                Add("Blue-gray", false, Poly((0.02, 0.56), (0.14, 0.43), (0.28, 0.50), (0.42, 0.37), (0.56, 0.48), (0.71, 0.39), (0.86, 0.48), (0.98, 0.42)));
+                // Left peak
+                Add("Brown", true, Poly((0.02, 0.59), (0.15, 0.39), (0.26, 0.22), (0.37, 0.37), (0.48, 0.56)));
+                Add("Black", false, Poly((0.26, 0.22), (0.24, 0.36), (0.29, 0.44), (0.27, 0.57)));
+                Add("Gray", false, Poly((0.18, 0.34), (0.22, 0.37), (0.25, 0.33), (0.29, 0.38), (0.34, 0.33)));
+                HatchLine("Gray", 0.30, 0.30, 0.45, 0.53, 8, -0.022, 0.036);
+                // Right peak (starts right at the valley saddle)
+                Add("Brown", true, Poly((0.46, 0.57), (0.58, 0.36), (0.70, 0.19), (0.83, 0.38), (0.98, 0.59)));
+                Add("Black", false, Poly((0.70, 0.19), (0.67, 0.34), (0.73, 0.43), (0.70, 0.58)));
+                Add("Gray", false, Poly((0.61, 0.31), (0.65, 0.35), (0.69, 0.30), (0.73, 0.35), (0.78, 0.31)));
+                HatchLine("Gray", 0.74, 0.27, 0.92, 0.54, 9, -0.022, 0.038);
+
+                // Layer 4: Rolling hills + ridge pines resting right on the hill line
+                Add("Green", true, Bezier(0.02, 0.61, 0.20, 0.55, 0.34, 0.60, 0.46, 0.59, 14));
+                Add("Green", true, Bezier(0.52, 0.59, 0.68, 0.56, 0.82, 0.55, 0.98, 0.60, 14));
+                foreach (double px in new[] { 0.07, 0.13, 0.19, 0.25, 0.33, 0.61, 0.67, 0.89, 0.94 })
+                    DrawSketchPine(px, 0.575, 0.105, "Green");
+
+                // Layer 5: Winding reflective river + ripples + riverbank stones
+                Add("Turquoise", true, Bezier(0.46, 0.59, 0.42, 0.67, 0.30, 0.76, 0.20, 0.94, 18));
+                Add("Turquoise", true, Bezier(0.52, 0.59, 0.57, 0.69, 0.49, 0.79, 0.58, 0.94, 18));
+                // Inner water current curves & ripples
+                Add("Indigo", false, Bezier(0.48, 0.62, 0.44, 0.71, 0.35, 0.80, 0.30, 0.92, 12));
+                Add("Indigo", false, Bezier(0.51, 0.64, 0.52, 0.74, 0.46, 0.83, 0.49, 0.92, 12));
+                for (int i = 0; i < 10; i++)
+                {
+                    double t = i / 9.0;
+                    double ry = 0.62 + t * 0.30;
+                    double cx = 0.49 - t * 0.10 + Math.Sin(t * 7) * 0.02;
+                    double rw = 0.018 + t * 0.050;
+                    Add(i < 4 ? "Gold" : "Light turquoise", false, Map(cx - rw, ry), Map(cx + rw, ry));
+                }
+                // Riverbank stones with shadow hatching
+                foreach (var (rx, ry, rw, rh) in new[] { (0.25, 0.86, 0.042, 0.026), (0.30, 0.90, 0.026, 0.017), (0.57, 0.85, 0.048, 0.028), (0.63, 0.89, 0.028, 0.018) })
+                {
+                    Add("Gray", true, Ellipse(rx, ry, rw, rh, 14));
+                    HatchLine("Black", rx - rw * 0.6, ry + rh * 0.1, rx + rw * 0.5, ry + rh * 0.25, 4, 0.004, rh * 0.55);
+                }
+
+                // Layer 6: Hero foreground leafy tree, left pine, meadow tufts & wildflowers
+                DrawSketchHeroTree(0.80, 0.82, 0.48);
+                DrawSketchPine(0.11, 0.83, 0.30, "Green");
+                // Foreground grass tufts & wildflowers
+                foreach (var (gx, gy) in new[] { (0.06, 0.76), (0.16, 0.74), (0.23, 0.70), (0.19, 0.88), (0.66, 0.74), (0.72, 0.87), (0.87, 0.88), (0.93, 0.78) })
+                {
+                    Add("Green", false, Map(gx - 0.008, gy - 0.028), Map(gx, gy), Map(gx + 0.006, gy - 0.036));
+                    Add("Green", false, Map(gx, gy), Map(gx + 0.014, gy - 0.024));
+                }
+                foreach (var (fx, fy, fc) in new[] { (0.16, 0.72, "Red"), (0.22, 0.84, "Yellow"), (0.68, 0.79, "Red"), (0.74, 0.84, "Yellow"), (0.90, 0.83, "Red") })
+                {
+                    Add("Green", false, Map(fx, fy + 0.03), Map(fx, fy));
+                    Add(fc, false, Ellipse(fx, fy - 0.005, 0.008, 0.012, 8));
+                }
+                break;
+            }
+
+            case "elephant":
+            {
+                // Ground horizon segments stopping cleanly outside the legs + cast shadow hatching
+                Add("Green", false, Bezier(0.05, 0.83, 0.16, 0.81, 0.26, 0.81, 0.34, 0.82, 8));
+                Add("Green", false, Bezier(0.77, 0.82, 0.84, 0.82, 0.90, 0.83, 0.95, 0.84, 8));
+                HatchLine("Gray", 0.28, 0.88, 0.74, 0.88, 12, -0.022, 0.022);
+                foreach (double gx in new[] { 0.14, 0.22, 0.80, 0.88 })
+                    Add("Green", false, Map(gx - 0.01, 0.81), Map(gx, 0.85), Map(gx + 0.012, 0.80));
+
+                // Smooth arched back, rump & chest silhouette
+                AddMain("Gray", true, Bezier(0.32, 0.41, 0.45, 0.29, 0.68, 0.30, 0.79, 0.41, 16));
+                AddMain("Gray", true, Bezier(0.79, 0.41, 0.84, 0.48, 0.84, 0.60, 0.79, 0.64, 12));
+                AddMain("Gray", true, Bezier(0.50, 0.64, 0.56, 0.66, 0.61, 0.65, 0.66, 0.63, 8));
+
+                // Far legs with diagonal shadow hatch (no horizontal ladder lines!)
+                Add("Black", true, Bezier(0.36, 0.56, 0.35, 0.68, 0.35, 0.78, 0.35, 0.85, 8));
+                Add("Black", true, Poly((0.35, 0.85), (0.40, 0.85)));
+                HatchLine("Black", 0.36, 0.60, 0.36, 0.81, 6, 0.032, 0.028);
+                Add("Black", true, Bezier(0.62, 0.56, 0.61, 0.68, 0.61, 0.78, 0.61, 0.85, 8));
+                Add("Black", true, Poly((0.61, 0.85), (0.66, 0.85)));
+                HatchLine("Black", 0.62, 0.60, 0.62, 0.81, 6, 0.032, 0.028);
+                // Near front leg + knee wrinkles + toenails
+                AddMain("Gray", true, Bezier(0.41, 0.54, 0.40, 0.66, 0.39, 0.77, 0.40, 0.86, 10));
+                AddMain("Gray", true, Bezier(0.51, 0.56, 0.50, 0.67, 0.50, 0.78, 0.50, 0.86, 10));
+                AddMain("Gray", true, Poly((0.40, 0.86), (0.50, 0.86)));
+                Add("Black", false, Arc(0.45, 0.70, 0.036, 0.015, 18, 165, 8));
+                Add("Light yellow", false, Arc(0.425, 0.852, 0.011, 0.009, 180, 360, 6));
+                Add("Light yellow", false, Arc(0.455, 0.854, 0.011, 0.009, 180, 360, 6));
+                Add("Light yellow", false, Arc(0.482, 0.852, 0.010, 0.009, 180, 360, 6));
+                // Near rear leg + knee wrinkles + toenails
+                AddMain("Gray", true, Bezier(0.67, 0.54, 0.66, 0.66, 0.66, 0.78, 0.67, 0.86, 10));
+                AddMain("Gray", true, Bezier(0.77, 0.53, 0.77, 0.66, 0.76, 0.78, 0.76, 0.86, 10));
+                AddMain("Gray", true, Poly((0.67, 0.86), (0.76, 0.86)));
+                Add("Black", false, Arc(0.715, 0.71, 0.036, 0.015, 18, 165, 8));
+                Add("Light yellow", false, Arc(0.692, 0.852, 0.011, 0.009, 180, 360, 6));
+                Add("Light yellow", false, Arc(0.722, 0.854, 0.011, 0.009, 180, 360, 6));
+                Add("Light yellow", false, Arc(0.748, 0.852, 0.010, 0.009, 180, 360, 6));
+
+                // Body shadow cross-hatching along lower flank
+                HatchLine("Black", 0.44, 0.59, 0.67, 0.58, 9, -0.012, 0.048);
+
+                // Tufted swinging tail
+                AddMain("Gray", true, Bezier(0.81, 0.46, 0.88, 0.52, 0.89, 0.64, 0.85, 0.72, 10));
+                Add("Black", false, Poly((0.85, 0.72), (0.83, 0.77)));
+                Add("Black", false, Poly((0.85, 0.72), (0.86, 0.78)));
+
+                // Domed head & brow ridge
+                AddMain("Gray", true, Bezier(0.18, 0.42, 0.16, 0.25, 0.34, 0.21, 0.42, 0.30, 14));
+                Add("Black", false, Arc(0.25, 0.35, 0.035, 0.016, 195, 340, 8));
+                // Almond eye with pupil dot
+                Add("Black", false, Ellipse(0.255, 0.375, 0.016, 0.012, 12));
+                Add("Black", true, Ellipse(0.252, 0.375, 0.007, 0.007, 8));
+
+                // Large scalloped ear with inner radiating folds
+                AddMain("Gray", true, Bezier(0.32, 0.28, 0.49, 0.18, 0.55, 0.42, 0.44, 0.56, 16));
+                AddMain("Gray", true, Bezier(0.44, 0.56, 0.36, 0.59, 0.31, 0.48, 0.32, 0.35, 10));
+                Add("Black", false, Bezier(0.37, 0.33, 0.44, 0.31, 0.47, 0.41, 0.42, 0.49, 8));
+                HatchLine("Black", 0.38, 0.38, 0.41, 0.48, 4, 0.035, -0.008);
+
+                // Sweeping S-curved trunk with 8 transverse skin wrinkle arcs
+                AddMain("Gray", true, Bezier(0.19, 0.39, 0.08, 0.46, 0.07, 0.69, 0.19, 0.77, 16));
+                AddMain("Gray", true, Bezier(0.19, 0.77, 0.24, 0.79, 0.25, 0.72, 0.20, 0.70, 8));
+                AddMain("Gray", true, Bezier(0.20, 0.70, 0.16, 0.62, 0.20, 0.52, 0.28, 0.47, 12));
+                for (int i = 0; i < 8; i++)
+                {
+                    double ty = 0.44 + i * 0.032;
+                    Add("Black", false, Arc(0.155 + (i > 4 ? 0.01 : 0), ty, 0.034 - i * 0.001, 0.011, 20, 160, 7));
+                }
+
+                // Graceful double-outlined curved ivory tusk
+                Add("Gold", true, Bezier(0.23, 0.49, 0.14, 0.54, 0.09, 0.57, 0.05, 0.50, 10));
+                Add("Gold", false, Bezier(0.05, 0.50, 0.10, 0.60, 0.17, 0.60, 0.26, 0.51, 10));
+                break;
+            }
+
+            case "house":
+            {
+                // Sky sun + clouds + background hill
+                Add("Orange", true, Ellipse(0.15, 0.17, 0.05, 0.078, 18));
+                for (int i = 0; i < 8; i++)
+                {
+                    double a = i * Math.PI / 4;
+                    Add("Gold", false, Map(0.15 + 0.068 * Math.Cos(a), 0.17 + 0.105 * Math.Sin(a)),
+                        Map(0.15 + 0.098 * Math.Cos(a), 0.17 + 0.152 * Math.Sin(a)));
+                }
+                // Background hill segments ending cleanly at the house walls
+                DrawSketchCloud(0.76, 0.17, 0.18, 0.085);
+                Add("Green", false, Bezier(0.02, 0.66, 0.10, 0.63, 0.18, 0.62, 0.24, 0.62, 8));
+                Add("Green", false, Bezier(0.78, 0.62, 0.86, 0.62, 0.92, 0.64, 0.98, 0.65, 8));
+
+                // Chimney resting cleanly on the roof slope with brick rows & smoke
+                Add("Dark red", true, Poly((0.55, 0.215), (0.55, 0.145), (0.62, 0.145), (0.62, 0.210)));
+                Add("Dark red", true, Poly((0.54, 0.145), (0.63, 0.145), (0.63, 0.168), (0.54, 0.168), (0.54, 0.145)));
+                HatchLine("Black", 0.55, 0.175, 0.55, 0.205, 3, 0.07, 0);
+                Add("Gray", false, Bezier(0.585, 0.135, 0.54, 0.085, 0.64, 0.075, 0.62, 0.025, 12));
+                Add("Gray", false, Bezier(0.605, 0.125, 0.67, 0.095, 0.68, 0.055, 0.74, 0.035, 10));
+
+                // Shingled pitched roof (front slope + side slope)
+                AddMain("Dark red", true, Poly((0.20, 0.49), (0.43, 0.22), (0.66, 0.49), (0.20, 0.49)));
+                AddMain("Dark red", true, Poly((0.43, 0.22), (0.68, 0.20), (0.81, 0.46), (0.66, 0.49)));
+                for (int row = 1; row <= 4; row++)
+                {
+                    double t = row / 5.0;
+                    double lx = 0.43 - 0.23 * t, rx = 0.43 + 0.23 * t, y = 0.22 + 0.27 * t;
+                    Add("Black", false, Map(lx, y), Map(rx, y));
+                }
+
+                // 3/4 perspective walls with side wall shadow hatching
+                Add("Brown", true, Poly((0.24, 0.49), (0.24, 0.84), (0.63, 0.84), (0.63, 0.49)));
+                Add("Brown", true, Poly((0.63, 0.84), (0.78, 0.79), (0.78, 0.46), (0.63, 0.49)));
+                HatchLine("Gray", 0.65, 0.51, 0.76, 0.48, 7, 0, 0.29);
+
+                // Paneled wooden door, knob, awning & curved stone path
+                Add("Brown", true, Poly((0.40, 0.84), (0.40, 0.61), (0.49, 0.61), (0.49, 0.84)));
+                Add("Black", false, Poly((0.412, 0.63), (0.478, 0.63), (0.478, 0.71), (0.412, 0.71), (0.412, 0.63)));
+                Add("Black", false, Poly((0.412, 0.73), (0.478, 0.73), (0.478, 0.82), (0.412, 0.82), (0.412, 0.73)));
+                Add("Gold", true, Ellipse(0.475, 0.725, 0.008, 0.011, 8));
+                Add("Gray", false, Bezier(0.40, 0.84, 0.36, 0.89, 0.31, 0.92, 0.26, 0.95, 10));
+                Add("Gray", false, Bezier(0.49, 0.84, 0.54, 0.89, 0.57, 0.92, 0.62, 0.95, 10));
+                HatchLine("Gray", 0.39, 0.86, 0.31, 0.93, 4, 0.16, 0);
+
+                // Multi-pane windows with glass glare lines
+                foreach (var (wx, wy, ww, wh) in new[] { (0.28, 0.57, 0.09, 0.12), (0.52, 0.57, 0.08, 0.11), (0.67, 0.55, 0.07, 0.11) })
+                {
+                    Add("Indigo", true, Poly((wx, wy), (wx + ww, wy), (wx + ww, wy + wh), (wx, wy + wh), (wx, wy)));
+                    Add("Black", false, Map(wx + ww / 2, wy), Map(wx + ww / 2, wy + wh));
+                    Add("Black", false, Map(wx, wy + wh / 2), Map(wx + ww, wy + wh / 2));
+                    Add("Light turquoise", false, Map(wx + ww * 0.14, wy + wh * 0.40), Map(wx + ww * 0.40, wy + wh * 0.12));
+                }
+
+                // Garden tree, bushes & picket fence
+                DrawSketchHeroTree(0.13, 0.80, 0.38);
+                for (int i = 0; i < 6; i++)
+                {
+                    double fx = 0.80 + i * 0.028;
+                    Add("Gray", false, Poly((fx, 0.82), (fx, 0.72), (fx + 0.01, 0.70), (fx + 0.02, 0.72), (fx + 0.02, 0.82)));
+                }
+                Add("Gray", false, Map(0.79, 0.75), Map(0.96, 0.75));
+                Add("Green", true, Arc(0.28, 0.83, 0.04, 0.04, 180, 360, 8));
+                Add("Green", true, Arc(0.32, 0.83, 0.045, 0.05, 190, 355, 8));
+                Add("Green", true, Arc(0.55, 0.83, 0.045, 0.05, 180, 360, 8));
+                Add("Green", true, Arc(0.60, 0.83, 0.04, 0.04, 190, 355, 8));
+                break;
+            }
+
+            case "car":
+            {
+                // Sunset horizon + distant hills stopping cleanly outside car body
+                Add("Orange", true, Arc(0.80, 0.48, 0.070, 0.105, 180, 325, 14));
+                Add("Blue-gray", false, Poly((0.02, 0.56), (0.14, 0.45), (0.28, 0.50)));
+                Add("Blue-gray", false, Poly((0.72, 0.47), (0.84, 0.43), (0.98, 0.56)));
+                Add("Gray", false, Map(0.02, 0.78), Map(0.98, 0.78));
+                for (double rx = 0.06; rx < 0.94; rx += 0.14)
+                    Add("Gold", false, Map(rx, 0.86), Map(rx + 0.07, 0.86));
+
+                // Sleek coupe body contour
+                AddMain("Red", true, Bezier(0.12, 0.69, 0.11, 0.55, 0.16, 0.49, 0.29, 0.48, 12));
+                AddMain("Red", true, Bezier(0.29, 0.48, 0.36, 0.26, 0.62, 0.25, 0.71, 0.47, 16));
+                AddMain("Red", true, Bezier(0.71, 0.47, 0.84, 0.48, 0.90, 0.54, 0.89, 0.69, 12));
+                AddMain("Red", true, Map(0.12, 0.69), Map(0.21, 0.69));
+                AddMain("Red", true, Map(0.37, 0.69), Map(0.64, 0.69));
+                AddMain("Red", true, Map(0.80, 0.69), Map(0.89, 0.69));
+                // Character shoulder crease
+                AddMain("Dark red", false, Bezier(0.17, 0.56, 0.38, 0.53, 0.66, 0.53, 0.86, 0.56, 12));
+
+                // Greenhouse windows tucked snugly INSIDE the curved roofline + B-pillar + glare lines
+                Add("Indigo", true, Poly((0.34, 0.48), (0.41, 0.365), (0.58, 0.36), (0.66, 0.48), (0.34, 0.48)));
+                Add("Black", false, Map(0.50, 0.362), Map(0.49, 0.48));
+                Add("Light turquoise", false, Map(0.39, 0.46), Map(0.44, 0.385));
+                Add("Light turquoise", false, Map(0.42, 0.46), Map(0.465, 0.395));
+
+                // Door seam, handle, mirror, headlight & taillight (stopping cleanly above wheel well!)
+                Add("Black", false, Map(0.49, 0.48), Map(0.49, 0.67));
+                Add("Black", false, Map(0.34, 0.48), Map(0.34, 0.56));
+                Add("Gray", false, Poly((0.52, 0.52), (0.56, 0.52)));
+                Add("Black", true, Ellipse(0.32, 0.475, 0.015, 0.015, 8));
+                Add("Yellow", true, Ellipse(0.15, 0.55, 0.028, 0.024, 10));
+                Add("Dark red", true, Ellipse(0.86, 0.545, 0.026, 0.024, 10));
+
+                // Wheel arches + detailed multi-spoke alloy wheels
+                foreach (double wx in new[] { 0.29, 0.72 })
+                {
+                    Add("Black", true, Arc(wx, 0.68, 0.095, 0.145, 180, 360, 14));
+                    Add("Black", true, Ellipse(wx, 0.68, 0.080, 0.125, 22));
+                    Add("Gray", true, Ellipse(wx, 0.68, 0.050, 0.078, 16));
+                    for (int sp = 0; sp < 6; sp++)
+                    {
+                        double a = sp * Math.PI / 3;
+                        Add("Gray", false, Map(wx, 0.68), Map(wx + 0.048 * Math.Cos(a), 0.68 + 0.075 * Math.Sin(a)));
+                    }
+                    Add("Black", false, Ellipse(wx, 0.68, 0.014, 0.022, 8));
+                }
+                break;
+            }
+
+            case "flower":
+            {
+                // Curved stem + veined serrated leaves
+                Add("Green", true, Bezier(0.50, 0.48, 0.47, 0.68, 0.53, 0.80, 0.50, 0.94, 14));
+                Add("Green", true, Bezier(0.49, 0.72, 0.36, 0.61, 0.25, 0.62, 0.21, 0.66, 10));
+                Add("Green", true, Bezier(0.21, 0.66, 0.30, 0.74, 0.42, 0.75, 0.49, 0.72, 10));
+                Add("Green", false, Map(0.49, 0.72), Map(0.24, 0.66));
+                Add("Green", true, Bezier(0.51, 0.77, 0.64, 0.67, 0.75, 0.68, 0.79, 0.72, 10));
+                Add("Green", true, Bezier(0.79, 0.72, 0.70, 0.80, 0.58, 0.80, 0.51, 0.77, 10));
+                Add("Green", false, Map(0.51, 0.77), Map(0.76, 0.72));
+
+                // 8 sculpted radiating Bézier petals starting cleanly from center disc edge
+                for (int i = 0; i < 8; i++)
+                {
+                    double a = i * Math.PI / 4;
+                    double nx = -Math.Sin(a), ny = Math.Cos(a);
+                    double b0x = 0.50 + 0.095 * Math.Cos(a), b0y = 0.36 + 0.095 * Math.Sin(a);
+                    double tipX = 0.50 + 0.285 * Math.Cos(a), tipY = 0.36 + 0.285 * Math.Sin(a);
+                    double m1x = 0.50 + 0.20 * Math.Cos(a) + 0.072 * nx, m1y = 0.36 + 0.20 * Math.Sin(a) + 0.072 * ny;
+                    double m2x = 0.50 + 0.20 * Math.Cos(a) - 0.072 * nx, m2y = 0.36 + 0.20 * Math.Sin(a) - 0.072 * ny;
+                    AddMain("Red", true, [
+                        .. Bezier(b0x + 0.025 * nx, b0y + 0.025 * ny, m1x, m1y, tipX + 0.045 * nx, tipY + 0.045 * ny, tipX, tipY, 8),
+                        .. Bezier(tipX, tipY, tipX - 0.045 * nx, tipY - 0.045 * ny, m2x, m2y, b0x - 0.025 * nx, b0y - 0.025 * ny, 8)
+                    ]);
+                    Add("Orange", false, Map(0.50 + 0.115 * Math.Cos(a), 0.36 + 0.115 * Math.Sin(a)),
+                        Map(0.50 + 0.235 * Math.Cos(a), 0.36 + 0.235 * Math.Sin(a)));
+                }
+                // Shaded center disc + spiral stippled seeds
+                Add("Gold", true, Ellipse(0.50, 0.36, 0.095, 0.095, 22));
+                for (int i = 0; i < 14; i++)
+                {
+                    double a = i * 2.39996, d = Math.Sqrt(i / 14.0) * 0.072;
+                    Add("Brown", false, Ellipse(0.50 + Math.Cos(a) * d, 0.36 + Math.Sin(a) * d, 0.008, 0.008, 6));
+                }
+                break;
+            }
+
+            case "tree":
+                Add("Green", false, Bezier(0.05, 0.86, 0.30, 0.82, 0.70, 0.82, 0.95, 0.86, 12));
+                DrawSketchHeroTree(0.50, 0.86, 0.76);
+                HatchLine("Gray", 0.25, 0.88, 0.76, 0.88, 12, -0.02, 0.025);
+                break;
+
+            case "butterfly":
+            {
+                Add("Black", true, Ellipse(0.50, 0.52, 0.036, 0.24, 16));
+                Add("Black", false, Bezier(0.49, 0.29, 0.45, 0.18, 0.38, 0.13, 0.34, 0.12, 8));
+                Add("Black", false, Bezier(0.51, 0.29, 0.55, 0.18, 0.62, 0.13, 0.66, 0.12, 8));
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    double bx = 0.50 + side * 0.032;
+                    AddMain("Orange", true, [
+                        .. Bezier(bx, 0.44, 0.50 + side * 0.18, 0.14, 0.50 + side * 0.42, 0.20, 0.50 + side * 0.36, 0.47, 14),
+                        .. Bezier(0.50 + side * 0.36, 0.47, 0.50 + side * 0.24, 0.54, 0.50 + side * 0.11, 0.52, bx, 0.49, 10)
+                    ]);
+                    AddMain("Orange", true, [
+                        .. Bezier(bx, 0.52, 0.50 + side * 0.26, 0.50, 0.50 + side * 0.32, 0.82, 0.50 + side * 0.09, 0.80, 13),
+                        .. Bezier(0.50 + side * 0.09, 0.80, 0.50 + side * 0.04, 0.72, bx, 0.62, bx, 0.52, 8)
+                    ]);
+                    // Wing vein ribs
+                    Add("Black", false, Map(bx, 0.46), Map(0.50 + side * 0.30, 0.30));
+                    Add("Black", false, Map(bx, 0.47), Map(0.50 + side * 0.33, 0.41));
+                    Add("Black", false, Map(bx, 0.56), Map(0.50 + side * 0.22, 0.70));
+                    Add("Yellow", false, Ellipse(0.50 + side * 0.25, 0.35, 0.026, 0.026, 8));
+                    Add("Yellow", false, Ellipse(0.50 + side * 0.17, 0.67, 0.022, 0.022, 8));
+                }
+                break;
+            }
+
+            case "mountain":
+                DrawSketchCloud(0.22, 0.18, 0.18, 0.08);
+                DrawSketchCloud(0.78, 0.20, 0.16, 0.075);
+                Add("Orange", true, Arc(0.50, 0.40, 0.055, 0.085, 180, 360, 14));
+                Add("Brown", true, Poly((0.02, 0.58), (0.25, 0.22), (0.48, 0.58)));
+                Add("Brown", true, Poly((0.28, 0.58), (0.56, 0.15), (0.85, 0.58)));
+                Add("Gray", false, Poly((0.46, 0.31), (0.52, 0.35), (0.56, 0.30), (0.61, 0.35), (0.67, 0.31)));
+                HatchLine("Black", 0.57, 0.22, 0.80, 0.54, 13, -0.032, 0.045);
+                Add("Turquoise", true, Map(0.02, 0.59), Map(0.98, 0.59));
+                HatchLine("Indigo", 0.14, 0.65, 0.86, 0.90, 11, 0.09, 0);
+                break;
+
+            case "cat":
+                AddMain("Orange", true, Bezier(0.22, 0.50, 0.22, 0.22, 0.78, 0.22, 0.78, 0.50, 18));
+                AddMain("Orange", true, Bezier(0.78, 0.50, 0.78, 0.82, 0.22, 0.82, 0.22, 0.50, 18));
+                AddMain("Orange", true, Poly((0.28, 0.34), (0.24, 0.12), (0.42, 0.24)));
+                AddMain("Orange", true, Poly((0.72, 0.34), (0.76, 0.12), (0.58, 0.24)));
+                Add("Red", false, Poly((0.30, 0.31), (0.27, 0.18), (0.39, 0.25)));
+                Add("Red", false, Poly((0.70, 0.31), (0.73, 0.18), (0.61, 0.25)));
+                HatchLine("Brown", 0.45, 0.27, 0.55, 0.27, 3, 0, 0.065);
+                Add("Green", true, Ellipse(0.39, 0.46, 0.055, 0.048, 12));
+                Add("Green", true, Ellipse(0.61, 0.46, 0.055, 0.048, 12));
+                Add("Black", true, Ellipse(0.39, 0.46, 0.018, 0.036, 8));
+                Add("Black", true, Ellipse(0.61, 0.46, 0.018, 0.036, 8));
+                Add("Red", true, Poly((0.46, 0.56), (0.54, 0.56), (0.50, 0.61), (0.46, 0.56)));
+                Add("Black", false, Arc(0.45, 0.62, 0.05, 0.04, 15, 165, 8));
+                Add("Black", false, Arc(0.55, 0.62, 0.05, 0.04, 15, 165, 8));
+                for (int i = -1; i <= 1; i++)
+                {
+                    Add("Black", false, Map(0.36, 0.58 + i * 0.025), Map(0.14, 0.55 + i * 0.06));
+                    Add("Black", false, Map(0.64, 0.58 + i * 0.025), Map(0.86, 0.55 + i * 0.06));
+                }
+                break;
+
+            case "fish":
+                AddMain("Orange", true, Bezier(0.16, 0.50, 0.30, 0.22, 0.62, 0.24, 0.74, 0.50, 14));
+                AddMain("Orange", true, Bezier(0.16, 0.50, 0.30, 0.78, 0.62, 0.76, 0.74, 0.50, 14));
+                AddMain("Orange", true, Poly((0.72, 0.50), (0.90, 0.30), (0.85, 0.50), (0.90, 0.70), (0.72, 0.50)));
+                Add("Gold", true, Poly((0.38, 0.32), (0.50, 0.16), (0.60, 0.34)));
+                HatchLine("Turquoise", 0.36, 0.34, 0.36, 0.66, 3, 0.18, 0);
+                Add("Black", true, Ellipse(0.28, 0.45, 0.032, 0.032, 10));
+                Add("Turquoise", false, Ellipse(0.10, 0.32, 0.028, 0.028, 10));
+                Add("Turquoise", false, Ellipse(0.08, 0.22, 0.018, 0.018, 8));
+                break;
+
+            case "bird":
+                Add("Brown", true, Bezier(0.08, 0.72, 0.36, 0.66, 0.66, 0.72, 0.92, 0.62, 14));
+                AddMain("Indigo", true, Ellipse(0.50, 0.50, 0.19, 0.13, 18));
+                AddMain("Indigo", true, Ellipse(0.32, 0.34, 0.10, 0.10, 14));
+                Add("Turquoise", true, Arc(0.54, 0.48, 0.14, 0.09, 10, 175, 10));
+                HatchLine("Black", 0.46, 0.48, 0.62, 0.48, 5, 0.03, 0.05);
+                AddMain("Indigo", true, Poly((0.67, 0.52), (0.88, 0.62), (0.83, 0.48)));
+                Add("Gold", true, Poly((0.23, 0.33), (0.12, 0.37), (0.24, 0.40)));
+                Add("Black", true, Ellipse(0.29, 0.32, 0.018, 0.018, 8));
+                break;
+
+            case "boat":
+                Add("Orange", true, Arc(0.24, 0.46, 0.06, 0.09, 180, 360, 14));
+                Add("Turquoise", true, Map(0.04, 0.70), Map(0.96, 0.70));
+                HatchLine("Indigo", 0.10, 0.76, 0.90, 0.90, 10, 0.08, 0);
+                AddMain("Brown", true, Poly((0.26, 0.68), (0.78, 0.68), (0.70, 0.80), (0.34, 0.80), (0.26, 0.68)));
+                HatchLine("Black", 0.32, 0.72, 0.72, 0.72, 2, 0, 0.04);
+                Add("Brown", true, Map(0.52, 0.68), Map(0.52, 0.20));
+                Add("Gold", true, Poly((0.52, 0.22), (0.30, 0.62), (0.52, 0.62)));
+                Add("Orange", true, Poly((0.54, 0.27), (0.74, 0.62), (0.54, 0.62)));
+                break;
+
+            case "rocket":
+                Add("Gray", true, Bezier(0.50, 0.12, 0.34, 0.32, 0.35, 0.56, 0.39, 0.72, 16));
+                Add("Gray", true, Bezier(0.50, 0.12, 0.66, 0.32, 0.65, 0.56, 0.61, 0.72, 16));
+                Add("Gray", true, Map(0.39, 0.72), Map(0.61, 0.72));
+                AddMain("Red", true, Poly((0.39, 0.56), (0.26, 0.76), (0.41, 0.70)));
+                AddMain("Red", true, Poly((0.61, 0.56), (0.74, 0.76), (0.59, 0.70)));
+                Add("Turquoise", true, Ellipse(0.50, 0.42, 0.068, 0.068, 16));
+                Add("Orange", true, Poly((0.43, 0.73), (0.50, 0.92), (0.57, 0.73)));
+                Add("Yellow", false, Poly((0.46, 0.74), (0.50, 0.85), (0.54, 0.74)));
+                break;
+
+            case "apple":
+                AddMain("Red", true, Bezier(0.50, 0.28, 0.32, 0.16, 0.14, 0.40, 0.22, 0.68, 16));
+                AddMain("Red", true, Bezier(0.22, 0.68, 0.28, 0.90, 0.44, 0.90, 0.50, 0.84, 10));
+                AddMain("Red", true, Bezier(0.50, 0.84, 0.56, 0.90, 0.72, 0.90, 0.78, 0.68, 10));
+                AddMain("Red", true, Bezier(0.78, 0.68, 0.86, 0.40, 0.68, 0.16, 0.50, 0.28, 16));
+                HatchLine("Dark red", 0.62, 0.38, 0.72, 0.68, 7, 0.035, 0.04);
+                Add("Gold", false, Arc(0.36, 0.46, 0.06, 0.10, 145, 255, 8));
+                Add("Brown", true, Bezier(0.50, 0.30, 0.51, 0.20, 0.53, 0.14, 0.56, 0.12, 8));
+                Add("Green", true, Bezier(0.53, 0.20, 0.64, 0.10, 0.74, 0.14, 0.74, 0.18, 8));
+                Add("Green", true, Bezier(0.74, 0.18, 0.66, 0.26, 0.57, 0.24, 0.53, 0.20, 8));
+                break;
+
+            case "sun":
+                Add("Orange", true, Ellipse(0.50, 0.50, 0.18, 0.18, 28));
+                Add("Yellow", false, Ellipse(0.50, 0.50, 0.205, 0.205, 24));
+                for (int i = 0; i < 12; i++)
+                {
+                    double a = i * Math.PI / 6;
+                    double r1 = i % 2 == 0 ? 0.39 : 0.32;
+                    Add(i % 2 == 0 ? "Orange" : "Gold", i % 2 == 0,
+                        Map(0.50 + 0.24 * Math.Cos(a), 0.50 + 0.24 * Math.Sin(a)),
+                        Map(0.50 + r1 * Math.Cos(a), 0.50 + r1 * Math.Sin(a)));
+                }
+                break;
+
+            case "star":
+                AddMain("Gold", true, BuildStar(Map));
+                HatchLine("Orange", 0.44, 0.42, 0.58, 0.58, 5, -0.04, 0.04);
+                break;
+
+            case "heart":
+                AddMain("Red", true, BuildHeart(Map));
+                HatchLine("Dark red", 0.56, 0.34, 0.68, 0.58, 6, 0.03, 0.04);
+                Add("Yellow", false, Arc(0.35, 0.38, 0.055, 0.075, 165, 275, 8));
+                break;
+
+            case "smiley":
+                AddMain("Gold", true, Ellipse(0.50, 0.50, 0.33, 0.33, 30));
+                Add("Black", true, Ellipse(0.38, 0.41, 0.038, 0.048, 12));
+                Add("Black", true, Ellipse(0.62, 0.41, 0.038, 0.048, 12));
+                Add("Black", true, Arc(0.50, 0.48, 0.19, 0.17, 24, 156, 16));
+                break;
+
+            case "circle":
+                AddMain("Indigo", true, Ellipse(0.50, 0.50, 0.31, 0.31, 32));
+                HatchLine("Blue-gray", 0.56, 0.36, 0.72, 0.66, 7, -0.04, 0.04);
+                break;
+
+            case "square":
+                AddMain("Indigo", true, Poly((0.22, 0.22), (0.78, 0.22), (0.78, 0.78), (0.22, 0.78), (0.22, 0.22)));
+                HatchLine("Blue-gray", 0.58, 0.26, 0.74, 0.74, 6, -0.06, 0.03);
+                break;
+
+            case "rectangle":
+                AddMain("Indigo", true, Poly((0.14, 0.28), (0.86, 0.28), (0.86, 0.72), (0.14, 0.72), (0.14, 0.28)));
+                HatchLine("Blue-gray", 0.66, 0.32, 0.82, 0.68, 6, -0.06, 0.03);
+                break;
+
+            case "triangle":
+                AddMain("Indigo", true, Poly((0.50, 0.16), (0.84, 0.82), (0.16, 0.82), (0.50, 0.16)));
+                HatchLine("Blue-gray", 0.52, 0.30, 0.76, 0.78, 7, -0.05, 0.03);
+                break;
+
+            default:
+                AddMain("Black", true, Poly((0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75), (0.25, 0.25)));
+                break;
+        }
+
+        // Keep strokes ordered by (UseBrush, Color) batches where independent, minimizing MS Paint tool switches.
+        return strokes;
     }
 
     private static Point[] BuildStar(Func<double, double, Point> map)
@@ -389,20 +749,6 @@ internal static class PaintDrawer
         return pts;
     }
 
-    private static Point[][] BuildSun(Func<double, double, Point> map, Func<double, double, double, int, Point[]> circle)
-    {
-        var list = new List<Point[]>(9) { circle(0.5, 0.5, 0.19, 28) };
-        for (int i = 0; i < 8; i++)
-        {
-            double a = i * Math.PI / 4.0;
-            list.Add([
-                map(0.5 + 0.25 * Math.Cos(a), 0.5 + 0.25 * Math.Sin(a)),
-                map(0.5 + 0.38 * Math.Cos(a), 0.5 + 0.38 * Math.Sin(a))
-            ]);
-        }
-        return [.. list];
-    }
-
     internal static async Task<string> DrawInPaintAsync(
         string rawSubject,
         string requestedColor,
@@ -416,7 +762,7 @@ internal static class PaintDrawer
         string color = !string.IsNullOrWhiteSpace(requestedColor) ? requestedColor : inlineColor;
         bool known = IsKnownShape(subject);
         if (!known && (customStrokePlanner == null || string.IsNullOrWhiteSpace(subject)))
-            throw new InvalidOperationException("Paint is open. Try 'draw a house', 'draw an elephant', 'draw a star', 'draw a circle', 'draw a car', or 'draw a flower'.");
+            throw new InvalidOperationException("Paint is open. Try 'draw natural scenery', 'draw an elephant', 'draw a house', 'draw a car', 'draw a flower', or 'draw a tree'.");
 
         nint hwnd = AppCatalog.FindMatchingWindows("Paint").FirstOrDefault(w => resumedWindow == 0 || w.Handle == resumedWindow)?.Handle ?? 0;
         if (hwnd == 0)
@@ -427,28 +773,56 @@ internal static class PaintDrawer
         AppCatalog.FocusWindowHandle(hwnd);
         InputDriver.FocusAndVerifyExternalWindow(hwnd);
 
-        var (canvasBounds, needsBrushSwitch) = await Task.Run(() => LocatePaintCanvasAndTool(hwnd), ct).ConfigureAwait(false);
+        var (canvasBounds, _) = await Task.Run(() => LocatePaintCanvasAndTool(hwnd), ct).ConfigureAwait(false);
         if (canvasBounds.Width < 120 || canvasBounds.Height < 100)
             throw new InvalidOperationException("Paint opened, but I couldn't locate the drawing canvas area.");
 
-        IReadOnlyList<Point[]>? strokes = known
-            ? BuildCanvasStrokes(subject, canvasBounds)
-            : await customStrokePlanner!(subject, canvasBounds, ct).ConfigureAwait(false);
-        if (strokes == null || strokes.Count == 0)
-            throw new InvalidOperationException($"Paint is open, but I didn't recognize \"{subject}\". Try 'draw a house', 'draw an elephant', 'draw a flower', 'draw a car', 'draw a star', or 'draw a tree'.");
+        IReadOnlyList<ColoredStroke> coloredStrokes;
+        if (known)
+        {
+            coloredStrokes = BuildColoredStrokes(subject, canvasBounds, color);
+        }
+        else
+        {
+            var aiStrokes = await customStrokePlanner!(subject, canvasBounds, ct).ConfigureAwait(false);
+            if (aiStrokes == null || aiStrokes.Count == 0)
+                throw new InvalidOperationException($"Paint is open, but I didn't recognize \"{subject}\". Try 'draw natural scenery', 'draw an elephant', 'draw a flower', 'draw a car', 'draw a star', or 'draw a tree'.");
+            string col = string.IsNullOrWhiteSpace(color) ? "Black" : color;
+            coloredStrokes = aiStrokes.Select(pts => new ColoredStroke(col, true, pts)).ToArray();
+        }
 
-        if (needsBrushSwitch)
-            TrySelectPaintTool(hwnd, "PencilTool", "Pencil", ct);
-
-        if (!string.IsNullOrWhiteSpace(color))
-            TrySelectPaintTool(hwnd, "", color, ct);
+        // Single fast UIA scan caching MS Paint's real Pencil, Brush, and color swatch buttons.
+        var ribbon = await Task.Run(() => ScanPaintRibbon(hwnd), ct).ConfigureAwait(false);
 
         await Task.Run(() =>
         {
-            foreach (var stroke in strokes)
+            bool? activeBrush = null;
+            string activeColor = "";
+
+            foreach (var stroke in coloredStrokes)
             {
                 ct.ThrowIfCancellationRequested();
-                InputDriver.DragStroke(hwnd, canvasBounds, stroke, ct);
+                if (!InputDriver.IsForeground(hwnd))
+                    throw new InvalidOperationException("The active window changed. Drawing stopped.");
+                if (activeBrush != stroke.UseBrush)
+                {
+                    bool selected = stroke.UseBrush
+                        ? ActivateRibbonElement(ribbon.BrushElement, ribbon.BrushButton, hwnd, ct, isBrushToggle: true)
+                        : ActivateRibbonElement(ribbon.PencilElement, ribbon.PencilButton, hwnd, ct, isBrushToggle: false);
+                    if (!selected)
+                        ActivateRibbonElement(ribbon.PencilElement ?? ribbon.BrushElement, ribbon.PencilButton ?? ribbon.BrushButton, hwnd, ct, isBrushToggle: false);
+                    activeBrush = stroke.UseBrush;
+                }
+                if (!activeColor.Equals(stroke.Color, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!ribbon.Colors.TryGetValue(stroke.Color, out var colorItem) &&
+                        !ribbon.Colors.TryGetValue("Black", out colorItem))
+                        colorItem = null;
+                    if (colorItem != null)
+                        ActivateColorSwatch(colorItem.Element, colorItem.FallbackPoint, hwnd, ct);
+                    activeColor = stroke.Color;
+                }
+                InputDriver.DragStroke(hwnd, canvasBounds, stroke.Points, ct);
             }
         }, ct).ConfigureAwait(false);
 
@@ -498,6 +872,108 @@ internal static class PaintDrawer
             return strokes.Count > 0 ? strokes : null;
         }
         catch (JsonException) { return null; }
+    }
+
+    private sealed record RibbonSwatch(AutomationElement Element, Point FallbackPoint);
+
+    private sealed record PaintRibbonMap(
+        AutomationElement? PencilElement,
+        Point? PencilButton,
+        AutomationElement? BrushElement,
+        Point? BrushButton,
+        Dictionary<string, RibbonSwatch> Colors);
+
+    private static bool ActivateRibbonElement(AutomationElement? el, Point? fallbackPt, nint hwnd, CancellationToken ct, bool isBrushToggle)
+    {
+        if (el != null)
+        {
+            try
+            {
+                if (el.TryGetCurrentPattern(TogglePattern.Pattern, out var tpat) && tpat is TogglePattern tp)
+                {
+                    if (tp.Current.ToggleState != ToggleState.On)
+                        tp.Toggle();
+                    Thread.Sleep(22);
+                    return true;
+                }
+                if (!isBrushToggle && el.TryGetCurrentPattern(InvokePattern.Pattern, out var ipat) && ipat is InvokePattern ip)
+                {
+                    ip.Invoke();
+                    Thread.Sleep(22);
+                    return true;
+                }
+            }
+            catch { /* fall back to coordinate click */ }
+        }
+        if (fallbackPt is { } pt)
+        {
+            InputDriver.ClickAt(pt.X, pt.Y, hwnd, false, false, null, ct);
+            Thread.Sleep(35);
+            return true;
+        }
+        return false;
+    }
+
+    private static void ActivateColorSwatch(AutomationElement el, Point fallbackPt, nint hwnd, CancellationToken ct)
+    {
+        try
+        {
+            if (el.TryGetCurrentPattern(InvokePattern.Pattern, out var ipat) && ipat is InvokePattern ip)
+            {
+                ip.Invoke();
+                Thread.Sleep(20);
+                return;
+            }
+        }
+        catch { /* fall back to coordinate click */ }
+        InputDriver.ClickAt(fallbackPt.X, fallbackPt.Y, hwnd, false, false, null, ct);
+        Thread.Sleep(35);
+    }
+
+    private static PaintRibbonMap ScanPaintRibbon(nint hwnd)
+    {
+        using var _ = new ScreenPicker.PhysicalPixels();
+        AutomationElement? pencilEl = null, brushEl = null;
+        Point? pencil = null, brush = null;
+        var colors = new Dictionary<string, RibbonSwatch>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var root = AutomationElement.FromHandle(hwnd);
+            if (root == null) return new(null, null, null, null, colors);
+            var cond = new OrCondition(
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "PencilTool"),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "BrushesSplitButton"),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+            foreach (AutomationElement el in root.FindAll(TreeScope.Descendants, cond))
+            {
+                try
+                {
+                    var info = el.Current;
+                    if (info.IsOffscreen || !info.IsEnabled) continue;
+                    Rect r = info.BoundingRectangle;
+                    if (r.IsEmpty || r.Width < 8 || r.Height < 8) continue;
+                    var center = new Point((int)Math.Round(r.X + r.Width / 2.0), (int)Math.Round(r.Y + r.Height / 2.0));
+                    if (info.AutomationId == "PencilTool")
+                    {
+                        pencilEl = el;
+                        pencil = center;
+                    }
+                    else if (info.AutomationId == "BrushesSplitButton")
+                    {
+                        brushEl = el;
+                        brush = new Point(center.X, (int)Math.Round(r.Y + r.Height * 0.28)); // Top icon activates Brush without opening dropdown.
+                    }
+                    else if (info.ControlType == ControlType.ListItem && !string.IsNullOrWhiteSpace(info.Name) &&
+                             KnownColors.Contains(info.Name.Trim(), StringComparer.OrdinalIgnoreCase))
+                    {
+                        colors[info.Name.Trim()] = new RibbonSwatch(el, center);
+                    }
+                }
+                catch { /* skip transient UIA nodes */ }
+            }
+        }
+        catch { /* ribbon lookup is best-effort */ }
+        return new(pencilEl, pencil, brushEl, brush, colors);
     }
 
     private static (Rectangle SafeCanvasBounds, bool NeedsBrushSwitch) LocatePaintCanvasAndTool(nint hwnd)
@@ -563,37 +1039,13 @@ internal static class PaintDrawer
         if (workArea.Width >= 200 && workArea.Height >= 200)
             rawCanvas = Rectangle.Intersect(rawCanvas, workArea);
 
-        int insetX = Math.Clamp(rawCanvas.Width / 10, 20, 56);
-        int insetY = Math.Clamp(rawCanvas.Height / 10, 20, 56);
+        int insetX = Math.Clamp(rawCanvas.Width / 12, 16, 44);
+        int insetY = Math.Clamp(rawCanvas.Height / 12, 16, 44);
         var padded = new Rectangle(
             rawCanvas.X + insetX,
             rawCanvas.Y + insetY,
             Math.Max(0, rawCanvas.Width - 2 * insetX),
             Math.Max(0, rawCanvas.Height - 2 * insetY));
         return (padded, needsSwitch);
-    }
-
-    private static void TrySelectPaintTool(nint hwnd, string automationId, string name, CancellationToken ct)
-    {
-        try
-        {
-            var root = AutomationElement.FromHandle(hwnd);
-            if (root == null) return;
-            AutomationElement? el = !string.IsNullOrWhiteSpace(automationId)
-                ? root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, automationId))
-                : null;
-            if (el == null && !string.IsNullOrWhiteSpace(name))
-            {
-                el = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name));
-            }
-            if (el == null || el.Current.IsOffscreen || !el.Current.IsEnabled) return;
-            Rect r = el.Current.BoundingRectangle;
-            if (r.IsEmpty || r.Width < 4 || r.Height < 4) return;
-            int cx = (int)Math.Round(r.X + r.Width / 2.0);
-            int cy = (int)Math.Round(r.Y + r.Height / 2.0);
-            InputDriver.ClickAt(cx, cy, hwnd, false, false, null, ct);
-            Thread.Sleep(60);
-        }
-        catch { /* tool selection is best-effort; canvas strokes continue with active tool */ }
     }
 }

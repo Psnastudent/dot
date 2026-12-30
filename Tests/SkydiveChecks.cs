@@ -941,6 +941,20 @@ internal static class SkydiveChecks
         Check(PaintDrawer.ParseNormalizedStrokeJson("not json", customCanvas) == null,
             "PaintDrawer rejects invalid stroke JSON safely");
 
+        var sceneryStrokes = PaintDrawer.BuildColoredStrokes("natural scenary", new System.Drawing.Rectangle(0, 0, 900, 600));
+        Check(sceneryStrokes.Count >= 60 && sceneryStrokes.Select(s => s.Color).Distinct().Count() >= 6 &&
+              sceneryStrokes.Any(s => s.UseBrush) && sceneryStrokes.Any(s => !s.UseBrush),
+            "PaintDrawer builds multi-color Brush+Pencil stroke-by-stroke natural scenery");
+        foreach (string sub in new[] { "elephant", "house", "car", "flower", "butterfly" })
+        {
+            var colStrokes = PaintDrawer.BuildColoredStrokes(sub, new System.Drawing.Rectangle(0, 0, 900, 600));
+            Check(colStrokes.Sum(s => s.Points.Length) >= 90 && colStrokes.Select(s => s.Color).Distinct().Count() >= 3,
+                $"PaintDrawer builds detailed multi-color strokes for {sub} ({colStrokes.Count} strokes, {colStrokes.Sum(s => s.Points.Length)} pts)");
+        }
+        Check(PaintDrawer.BuildColoredStrokes("car", new System.Drawing.Rectangle(0, 0, 900, 600), "Blue")
+              .Any(s => s.Color == "Blue"),
+            "PaintDrawer honors explicit requested color override");
+
         Click(panel.TabChat);
         Console.WriteLine("PASS Skydive UI tab, integrated Google login, and voice confirmation flow");
     }

@@ -2,6 +2,11 @@
 
 All notable releases of **Dot for Windows** are documented here.
 
+## v1.12.4 — Detailed Multi-Color Stroke-by-Stroke Paint Drawings
+- **True In-Paint Multi-Color Drawing (`PaintDrawer`, `InputDriver`)**: Draws detailed, organic, cross-hatched artwork live **stroke-by-stroke inside Microsoft Paint** using Paint's real `Brush` and `Pencil` tools and cached UIA color swatches (`Black`, `Gray`, `Dark red`, `Red`, `Orange`, `Gold`, `Yellow`, `Light yellow`, `Green`, `Turquoise`, `Light turquoise`, `Blue-gray`, `Indigo`, `Brown`) — no image or photo pasting.
+- **Upgraded Realistic Sketch Recipes (`PaintDrawer`)**: Rebuilt `scenery`, `elephant`, `house`, `car`, `flower`, `tree`, `butterfly`, `mountain`, `cat`, `fish`, `bird`, `boat`, `rocket`, `apple`, `sun`, `star`, `heart`, `smiley`, and geometry with smooth cubic-Bézier contours, shadow cross-hatching, snow caps, river ripples, bark texture, roof shingles, window glare, alloy wheel spokes, and color override support.
+- **Smoother Live Stroke Timing (`InputDriver`)**: Tuned `DragStroke` pacing so rich multi-layer sketches render smoothly inside MS Paint while preserving foreground focus, cancel, and pointer-takeover stops.
+
 ## v1.12.3 — Natural Scenery & Compound Paint Draw Fix
 - **Compound `open paint and draw <subject>` Parsing (`SkydiveParser`)**: Allowed `draw`/`sketch`/`paint` clauses that follow `open paint` or `switch to paint` in multi-step commands to accept custom subjects (e.g. `open paint and draw a dinosaur`, `open paint and draw natural scenary`) instead of falling back to `OpenApp("Paint and draw ...")`.
 - **Built-in Scenery Drawing (`PaintDrawer`)**: Added a built-in `scenery` vector recipe (sun with rays, layered mountains with snow caps, winding river, foreground hill, tree, and flying birds) matching `scenery`, `scenary`, `natural scenery`, `natural scenary`, `nature`, `landscape`, and Tamil `iyarkai`/`இயற்கை`.

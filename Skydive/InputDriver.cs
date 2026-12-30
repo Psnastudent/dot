@@ -458,6 +458,8 @@ internal static class InputDriver
             if (dx * dx + dy * dy > 24 * 24)
             {
                 const int steps = 5;
+                int prevX = startPt.X, prevY = startPt.Y;
+                int mismatchCount = 0;
                 for (int s = 1; s < steps; s++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -470,8 +472,18 @@ internal static class InputDriver
                     if (!SetCursorPos(ix, iy)) break;
                     Thread.Sleep(10);
                     if (GetCursorPos(out var curPt) &&
-                        (Math.Abs(curPt.X - ix) > 48 || Math.Abs(curPt.Y - iy) > 48))
-                        throw new InvalidOperationException("Paused because your pointer moved (user takeover).");
+                        (Math.Abs(curPt.X - ix) > 64 || Math.Abs(curPt.Y - iy) > 64) &&
+                        (Math.Abs(curPt.X - prevX) > 64 || Math.Abs(curPt.Y - prevY) > 64))
+                    {
+                        if (++mismatchCount >= 2)
+                            throw new InvalidOperationException("Paused because your pointer moved (user takeover).");
+                    }
+                    else
+                    {
+                        mismatchCount = 0;
+                    }
+                    prevX = ix;
+                    prevY = iy;
                 }
             }
         }
@@ -529,7 +541,7 @@ internal static class InputDriver
 
         Point start = Clamp(points[0]);
         SendMouseMoveAbsolute(start.X, start.Y);
-        Thread.Sleep(25);
+        Thread.Sleep(18);
         if (!SameWindow(expectedWindow, GetForegroundWindow()))
             throw new InvalidOperationException("The active window changed before drawing.");
         if (IsPointOnDotWindow(start.X, start.Y))
@@ -544,8 +556,9 @@ internal static class InputDriver
             if (SendInput(1, leftDownPacket, Marshal.SizeOf<InputPacket>()) != 1)
                 throw new InvalidOperationException("Windows blocked mouse drawing input.");
             buttonHeld = true;
-            Thread.Sleep(15);
+            Thread.Sleep(8);
 
+            int mismatchCount = 0;
             Point prev = start;
             for (int i = 1; i < points.Count; i++)
             {
@@ -553,7 +566,7 @@ internal static class InputDriver
                 double dx = next.X - prev.X;
                 double dy = next.Y - prev.Y;
                 double dist = Math.Sqrt(dx * dx + dy * dy);
-                int segSteps = Math.Max(1, (int)Math.Ceiling(dist / 16.0));
+                int segSteps = Math.Max(1, (int)Math.Ceiling(dist / 22.0));
                 for (int s = 1; s <= segSteps; s++)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -563,20 +576,29 @@ internal static class InputDriver
                     int iy = prev.Y + (int)Math.Round(dy * s / segSteps);
                     SendMouseMoveAbsolute(ix, iy);
                     Thread.Sleep(2);
-                    if (GetCursorPos(out var curPt) && (Math.Abs(curPt.X - ix) > 48 || Math.Abs(curPt.Y - iy) > 48))
-                        throw new InvalidOperationException("Paused because your pointer moved (user takeover).");
+                    if (GetCursorPos(out var curPt) &&
+                        (Math.Abs(curPt.X - ix) > 64 || Math.Abs(curPt.Y - iy) > 64) &&
+                        (Math.Abs(curPt.X - prev.X) > 64 || Math.Abs(curPt.Y - prev.Y) > 64))
+                    {
+                        if (++mismatchCount >= 2)
+                            throw new InvalidOperationException("Paused because your pointer moved (user takeover).");
+                    }
+                    else
+                    {
+                        mismatchCount = 0;
+                    }
                 }
                 prev = next;
-                Thread.Sleep(8);
+                Thread.Sleep(2);
             }
-            Thread.Sleep(15);
+            Thread.Sleep(6);
         }
         finally
         {
             if (buttonHeld)
                 SendInput(1, leftUpPacket, Marshal.SizeOf<InputPacket>());
         }
-        Thread.Sleep(18);
+        Thread.Sleep(8);
     }
 
     private static void SendMouseMoveAbsolute(int x, int y)

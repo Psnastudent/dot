@@ -121,5 +121,6 @@ Dot/
 
 - [User Guide](docs/guide.md) — detailed walkthrough of privacy checks, Ollama models, Skydive commands, and Google setup
 - [Changelog](CHANGELOG.md) — release history and computer-use upgrade notes
+- [Engineering, Testing & Downloads Log](docs/engineering-log.md) — dated log of tests, apps used, cached/downloaded dependencies, and errors fixed
 - [Contributing](CONTRIBUTING.md) — local test suite, style rules, and PR verification checklist
 - [Security Policy](SECURITY.md) — private vulnerability reporting and security boundaries
