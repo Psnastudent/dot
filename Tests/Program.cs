@@ -50,6 +50,9 @@ internal static class Program
             }
             CoreChecks.Run();
             Console.WriteLine("PASS schedule, persistence, time parser");
+            PcVitalsChecks.Run();
+            NotificationCountChecks.Run();
+            BriefingRequestChecks.Run();
             WakeChecks.Run();
             Console.WriteLine("PASS Vosk model, wake confidence, near matches and silence");
             if (args.FirstOrDefault(a => a.StartsWith("--benchmark=")) is string option)
@@ -222,6 +225,7 @@ internal static class Program
             Verify(new ScheduleStore(root.FullName).Jobs.Single().Text == "stretch", "review and save");
             Click(panel.TabJobs);
             Snap("Routines");
+            BriefingChecks.Panel(panel, prefs, Snap);
             Call("EditRoutine", null, new RoutedEventArgs());
             panel.ActionPicker.SelectedValue = "ai";
             panel.Payload.Text = "Suggest a 10-minute writing exercise";

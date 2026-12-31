@@ -94,6 +94,7 @@ public partial class PanelWindow
         {
             if (disposed) return;
             sessionLocked = locked.Value;
+            RefreshBriefingAccess();
             SkydiveView.SetLocalAccess(LocalOnly && !sessionLocked && !picking);
             if (sessionLocked)
             {

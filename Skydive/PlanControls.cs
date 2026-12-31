@@ -13,6 +13,9 @@ public partial class SkydiveView
         bool commands = currentPage == Workspace.Voice && orchestrator.LocalAccess && !orchestrator.ConversationMode;
         bool running = commands && plan.Running;
         bool paused = commands && !running && plan.PausedCount > 0;
+        OpenBriefingButton.Visibility = commands && !running && orchestrator.AskWatchedWindow == null &&
+            orchestrator.Provider == "Local" ? Visibility.Visible : Visibility.Collapsed;
+        OpenBriefingButton.IsEnabled = orchestrator.State == SkydiveState.Idle && orchestrator.PendingAction == null;
         UpdateCommandHint(running);
         PausePlanButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         PausePlanButton.Content = plan.PauseRequested ? "Pausing…" : "Pause plan";

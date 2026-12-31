@@ -1,6 +1,7 @@
 <Window x:Class="Dot.PanelWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:skydive="clr-namespace:Dot.Skydive"
+        xmlns:briefing="clr-namespace:Dot.Briefing"
         Title="Dot" Width="426" Height="652" WindowStyle="None" ResizeMode="NoResize"
         AllowsTransparency="True" Background="Transparent" Topmost="True" ShowInTaskbar="False"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" Foreground="{DynamicResource Ink}"
@@ -133,8 +134,21 @@
         </Border>
       </Grid>
       </Grid>
+      <briefing:BriefingView Grid.Row="2" x:Name="BriefingHost" Visibility="Collapsed"/>
       <ScrollViewer Grid.Row="2" x:Name="JobsView" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
         <StackPanel Margin="0,2,4,0">
+          <Button Name="BriefingButton" HorizontalContentAlignment="Stretch" Click="BriefingClick"
+                  Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}"
+                  Margin="0,0,0,12" Padding="13,10" AutomationProperties.Name="My briefing">
+            <DockPanel>
+              <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE9D9;" FontSize="19" Margin="0,0,11,0" VerticalAlignment="Center"/>
+              <TextBlock DockPanel.Dock="Right" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE76C;" VerticalAlignment="Center"/>
+              <StackPanel>
+                <TextBlock Text="My briefing" FontSize="15"/>
+                <TextBlock Name="BriefingHint" FontWeight="Normal" FontSize="12" Foreground="{DynamicResource Secondary}"/>
+              </StackPanel>
+            </DockPanel>
+          </Button>
           <DockPanel Margin="0,0,0,12">
             <Button DockPanel.Dock="Right" Style="{StaticResource Solid}" Content="+  New routine" Click="EditRoutine"/>
             <TextBlock Style="{StaticResource Heading}" Text="Upcoming" VerticalAlignment="Center"/>

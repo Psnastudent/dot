@@ -51,6 +51,7 @@ public partial class SkydiveView : UserControl, IDisposable
     {
         if (orchestrator == null || disposed || orchestrator.LocalAccess == enabled) return;
         orchestrator.LocalAccess = enabled;
+        RefreshPlanControls();
         if (!enabled) orchestrator.StopAll();
         else if (!orchestrator.IsBusy && orchestrator.PendingAction == null)
             StatusLine.Text = orchestrator.ConversationMode ? "Talk naturally. Desktop actions are paused." :
@@ -259,6 +260,14 @@ public partial class SkydiveView : UserControl, IDisposable
     private void CheckProtection()
     {
         if (IsScreenWatching && !WatchAllowed()) StopScreenWatch();
+    }
+
+    internal Action? ShowBriefing { get; set; }
+    private void OpenBriefingClicked(object sender, RoutedEventArgs e)
+    {
+        if (disposed || orchestrator is not { LocalAccess: true, Provider: "Local", PendingAction: null,
+            IsBusy: false, InDictationMode: false, AskWatchedWindow: null, PlanStatus.Running: false }) return;
+        ShowBriefing?.Invoke();
     }
 
     private async void ToggleWatchClicked(object sender, RoutedEventArgs e)

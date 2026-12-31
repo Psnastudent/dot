@@ -55,7 +55,7 @@ public partial class PanelWindow : Window, IDisposable
         ThemeDark.Checked += AppearanceChanged;
         ThemeLight.Checked += AppearanceChanged;
         WindowPrivacy.Protect(this);
-        IsVisibleChanged += (_,_) => { if (!IsVisible) StopOpeningMotion(); };
+        IsVisibleChanged += (_,_) => { if (!IsVisible) { StopOpeningMotion(); CloseBriefing(); } };
         WindowPrivacy.Changed += DisplayPrivacy;
         PrivateSwitch.IsChecked = prefs.PrivateMode;
         PrivateSwitch.Checked += PrivateChanged;
@@ -91,6 +91,7 @@ public partial class PanelWindow : Window, IDisposable
             () => !disposed && !sessionLocked && !picking && login == null && googleRequests == 0 &&
                 !SkydiveSettingsView.IsGoogleBusy && WindowState != WindowState.Minimized,
             () => { if (!disposed) RefreshAccess(); }, RefreshAccounts, Path.Combine(directory, "web-browser"));
+        InitializeBriefing();
         Audit("Dot opened");
         AddSuggestion("\uE8FD", "Help me plan my day", "Help me plan my day. Ask me what I need to get done first.");
         AddSuggestion("\uE916", "Remind me to stretch in 20 minutes", "Remind me to stretch in 20 minutes");
@@ -157,6 +158,7 @@ public partial class PanelWindow : Window, IDisposable
     void SelectTab(Button tab)
     {
         if (picking) return;
+        CloseBriefing();
         if (ProviderView.Visibility == Visibility.Visible)
         {
             ProviderView.Leave();
@@ -192,6 +194,7 @@ public partial class PanelWindow : Window, IDisposable
     internal bool IsListening => ListeningView.Visibility == Visibility.Visible;
     void SetListening(bool active)
     {
+        if (active) CloseBriefing();
         ListeningView.Visibility = ShowIf(active);
         MainContent.Visibility = ShowIf(!active);
         bubble?.PositionPanel();
@@ -245,6 +248,7 @@ public partial class PanelWindow : Window, IDisposable
     void DisplayPrivacy()
     {
         bool ok = WindowPrivacy.Available;
+        RefreshBriefingAccess();
         if (!WindowPrivacy.Enabled || !ok || WindowState == WindowState.Minimized)
             ProviderView?.StopScreenWatch();
         PrivateState.Text = WindowPrivacy.Enabled && ok ? "Private: ON" : "Private: OFF";
@@ -279,7 +283,8 @@ public partial class PanelWindow : Window, IDisposable
                 return;
             }
             e.Handled = true;
-            Collapse();
+            if (BriefingHost.IsVisible) ShowJobs();
+            else Collapse();
         }
         if (e.Key == Key.S && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && ChatView.IsVisible)
         {
@@ -514,6 +519,7 @@ public partial class PanelWindow : Window, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        CloseBriefing();
         WindowPrivacy.Changed -= DisplayPrivacy;
         timer.Stop();
         trialTimer?.Stop();

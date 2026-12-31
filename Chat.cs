@@ -216,6 +216,7 @@ public partial class PanelWindow
     void Help()
     {
         Reply("Try typing or dictating a request.\n\n" +
+            "Open Routines → My briefing or ask “How is my laptop?”, “இன்று என்ன வேலை?” or “notifications kaatu”. Counts need a separate click.\n\n" +
             "“Draft a polite follow-up email.”\n“Remind me to take a break in 15 minutes.”\n“Open Notepad and Calculator every weekday at 9 am.”\n“Ask Dot for a writing prompt every day at 7 pm.”\n\n" +
             "Select Share screen to ask local questions. Remove the attachment before requesting actions. Click Add file for a local image or short text file.\n\n" +
             "Save a fact with “Remember that my project is Acorn”. Review saved facts, file moves and your action log in Tools.\n\n" +
@@ -336,6 +337,11 @@ public partial class PanelWindow
     {
         if (Online || picking) return;
         voice.Stop();
+        if (attachment == null && Briefing.BriefingRequest.Match(input) is { } topic)
+        {
+            if (!OpenBriefing(topic)) Reply("Return to local mode and check Private mode before opening My briefing.");
+            return;
+        }
         Reply(input, true);
         if (attachment == null && input.Trim().ToLowerInvariant().TrimEnd('?', '.', '!') is
             "what is this error" or "what's this error" or "what is on my screen" or "what's on my screen")

@@ -36,6 +36,21 @@ internal static class ConversationRoutingChecks
         void Hear(string text) => Finish(engine.SimulateUtteranceAsync(text));
 
         Check(!engine.ConversationMode, "command mode remains the default");
+        var topics = new List<Briefing.BriefingTopic>();
+        engine.PresentBriefing = (topic, _) => { topics.Add(topic); return Task.FromResult(true); };
+        Finish(engine.RunTypedCommandAsync("show my PC briefing"));
+        Check(engine.SetConversation(true, ConversationLanguage.Auto), "enter local conversation for briefing");
+        Hear("pc status sollu");
+        engine.LocalAccess = false;
+        Hear("show my notifications");
+        engine.LocalAccess = true;
+        Check(engine.SelectProvider("Claude"), "switch to online provider for negative test");
+        Hear("இன்று என்ன வேலை?");
+        Check(topics.SequenceEqual([Briefing.BriefingTopic.Overview, Briefing.BriefingTopic.Computer]) &&
+            model.Turns.Count == 0 && replies.Count == 0 && engine.PendingAction == null,
+            "briefing stays out of providers, chat, action approval and non-local mode");
+        Check(engine.SelectProvider("Local") && engine.SetConversation(false, ConversationLanguage.Auto), "restore commands");
+        Console.WriteLine("PASS typed and simulated voice briefing routing excludes provider sessions");
         Finish(CheckNaturalPhrasing());
         prefs.Skydive.ContinuousMode = prefs.Skydive.HeadsetInterruption = true;
         prefs.PrivateMode = false;

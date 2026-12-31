@@ -119,6 +119,8 @@
                   Click="StopWatchClicked" Visibility="Collapsed" Style="{StaticResource Chip}" Margin="6,0,0,0"/>
           <Button x:Name="WatchToggle" DockPanel.Dock="Right" Content="Watch window" Click="ToggleWatchClicked"
                   Style="{StaticResource Chip}" Background="{DynamicResource Wash}" Foreground="{DynamicResource Accent}" Margin="5,0,0,0"/>
+          <Button x:Name="OpenBriefingButton" DockPanel.Dock="Right" Content="Briefing" Click="OpenBriefingClicked"
+                  Style="{StaticResource Chip}" Margin="5,0,0,0" AutomationProperties.Name="Show my local briefing"/>
           <TextBlock x:Name="WatchStatus" Text="Watch off · local only" AutomationProperties.LiveSetting="Polite"
                      Foreground="{DynamicResource Secondary}" FontSize="12" VerticalAlignment="Center"/>
         </DockPanel>

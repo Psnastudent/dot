@@ -128,6 +128,7 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
     internal bool ConversationMode => conversation.Chat != null;
     internal ConversationLanguage ReplyLanguage => conversation.Language;
     internal volatile bool LocalAccess = true;
+    internal Func<Briefing.BriefingTopic, CancellationToken, Task<bool>>? PresentBriefing;
     internal WhisperModelOption ActiveModel => WhisperSpeechEngine.FindOption(ConversationMode
         ? WhisperSpeechEngine.ConversationModel(ReplyLanguage, prefs.Skydive.WhisperModelName)
         : prefs.Skydive.WhisperModelName);
@@ -865,6 +866,20 @@ internal sealed partial class SkydiveOrchestrator : IDisposable
             string utterance = (rawUtterance ?? "").Trim();
             if (utterance.Length == 0 || !ReferenceEquals(session, conversation) || workspace != Workspace.Voice) return;
             ct.ThrowIfCancellationRequested();
+            // Only a complete, final request can leave the voice workspace. No
+            // measurements, notification data or agenda entries enter chat.
+            if (watchAtInput == null && expectedChoice == null && PendingAction == null &&
+                !dictationMode && activeClarification == null && Briefing.BriefingRequest.Match(utterance) is { } topic)
+            {
+                var loop = Volatile.Read(ref loopCts);
+                bool opened = LocalAccess && Provider == "Local" && PresentBriefing != null &&
+                    await PresentBriefing(topic, ct).ConfigureAwait(false);
+                if (ReferenceEquals(session, conversation) && !ct.IsCancellationRequested)
+                    SetState(SkydiveState.Idle, opened ? "Your local briefing is open." :
+                        "Choose Local and check Private mode to open My briefing.");
+                if (opened) CancelSafe(loop);
+                return;
+            }
             if (session.Chat == null && watchAtInput == null && expectedChoice == null && !dictationMode &&
                 PendingAction == null && ParsePlanCommand(utterance) is var command && command != PlanCommand.None)
             {

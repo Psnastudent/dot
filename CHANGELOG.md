@@ -2,6 +2,13 @@
 
 All notable releases of **Dot for Windows** are documented here.
 
+## v1.14.0 — Local PC and work briefing
+
+- Open **Routines → My briefing** or ask in local Chat or Skydive in English, Tamil or Tanglish.
+- Check CPU, RAM, battery, power, uptime and free space on the Windows and Dot drives. Optional 15-second updates stop when the briefing closes.
+- Review the next three scheduled routines and see which ones are waiting for access. The briefing does not run jobs.
+- Choose **Show counts once** to request a read-only notification summary from Windows. Counts stay in the panel and are excluded from model input, spoken replies and saved history.
+
 ## v1.13.0 — Skydive conversation and offline voices
 
 - Eight optional English KittenTTS voices run locally on CPU. The default install uses Nano INT8. Existing Windows voice selections, Tamil Piper and Private mode remain available.

@@ -35,6 +35,7 @@ public partial class PanelWindow
     void RefreshAccess()
     {
         bool local = LocalOnly;
+        RefreshBriefingAccess();
         SkydiveView.SetLocalAccess(local && !sessionLocked && !picking && !disposed);
         ModeText.Text = Online ? "Online" : GoogleActive ? "Google online" : local ? "Local" : "Disconnecting";
         ModeText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, local ? "Success" : "Warning");

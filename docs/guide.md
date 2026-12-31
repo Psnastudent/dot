@@ -43,6 +43,16 @@ Dot uses the Windows capture-exclusion flag for its own top-level windows. It ch
 
 **Test privacy from a second device** before using Dot in a call. Share your entire display in a test meeting, join from your phone and look at the shared image. Repeat in Google Meet, Zoom and Teams separately. Open Chat, Settings, a dropdown, the file picker and a confirmation using dummy data. Hide and reopen Dot, then restart it. Check the phone after each step. Repeat for every recorder you use. [Microsoft documents limits to capture exclusion](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity). A verified flag cannot tell you what a particular meeting participant receives.
 
+## My briefing
+
+1. In **Local** mode, open **Routines → My briefing** or **Skydive → Commands → Briefing**. You can also type a question in Chat or use Skydive with **Local** selected. Remove any attachment and stop Watch first.
+2. Try “How much RAM is free?”, “என் கணினி எப்படி இருக்கு?” or “PC status sollu”. **Refresh** checks your computer and routines. **Live · 15 s** repeats those checks while this page stays open. An unavailable reading appears as a dash. The disk figures cover the Windows and Dot drives when they are local fixed drives.
+3. Try “What’s on my plate today?”, “இன்று என்ன வேலை?” or “inniku enna velai”. Dot shows up to three enabled routines in local time, including jobs waiting for access. Use the back arrow for the full schedule. Opening the briefing does not contact Google or run a routine.
+4. “Show my notifications”, “என் அறிவிப்புகளைக் காட்டு” and “notifications kaatu” bring the notification card to the top. Only **Show counts once** asks Windows for notifications. Windows may remember permission or show a separate prompt that can appear in screen shares. If access is blocked or unavailable, PC and work checks still work.
+5. The count covers current Windows notifications. Up to five apps are listed by frequency. Some names are grouped under **Other apps**. Dot uses only app labels, skips notification content and cannot reply or dismiss from here. **Clear** removes the summary from Dot alone. **Cancel** discards a pending check. Neither changes the Windows permission.
+
+The briefing stays on this PC. No readings go to the model, voice output or routine history. The activity log records the type of check without its content. Press **Esc**, change tabs or hide Dot to clear the briefing and stop live updates. Reopening starts with live updates off.
+
 ## Chat and routines
 
 Click **+** for a new chat. Try “Help me plan my day”, “Remind me to stretch in 20 minutes”, “Every weekday at 9 am, open Notepad then check my PC then remind me to stretch in 25 minutes” or “Take a note buy a charger”. **Routines → New routine** supports one-off, hourly, daily, weekday and weekly schedules. Times follow the PC clock. Dot must be running. A missed task catches up once when access returns.

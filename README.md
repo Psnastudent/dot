@@ -56,7 +56,11 @@ Built for low-resource Windows PCs using local Whisper (`ggml-base.en-q5_1.bin` 
 - **Name teaching & quick contacts**: Fix recurring speech-to-text spellings (`Teach a name`) and disambiguate matching contacts (`Quick contacts`).
 - **Local Tamil TTS (optional)**: Read Tamil replies aloud offline via Piper (`InstallTamilVoice.ps1`, see [docs/tamil-voice.md](docs/tamil-voice.md)).
 
-### 3. Privacy & Meeting Safety (`Settings`)
+### 3. My briefing (`Routines`)
+
+In local mode, ask “How is my laptop?”, “இன்று என்ன வேலை?” or “notifications kaatu”. **Routines → My briefing** shows CPU, memory, battery, disk space and upcoming routines. **Live · 15 s** updates the PC and schedule while the page is open. Windows notification counts require a separate click each time. [Try the briefing and check its privacy controls](docs/guide.md#my-briefing).
+
+### 4. Privacy & Meeting Safety (`Settings`)
 - **Capture-excluded windows (`Private: ON`)**: Applies `SetWindowDisplayAffinity` (`WDA_EXCLUDEFROMCAPTURE`) across Dot windows and popups and verifies with `GetWindowDisplayAffinity`. Always test in your meeting software preview (`Private window` section in [docs/guide.md](docs/guide.md#private-window)).
 - **Skydive settings category**: Centralized inside **Settings → Skydive settings** with **Google Login & Gmail Setup** (`Import JSON`, granular Read/Send/Calendar toggles) and **Voice & automation** (continuous mode, spoken replies, desktop control, noise-rejection voice focus, voice picker, speech speed).
 - **DPAPI & Windows Credential Manager**: Local memory facts, preferences, and tokens stay encrypted per Windows user (`dot.sqlite`, DPAPI `.dat`, and Windows Credential Manager).

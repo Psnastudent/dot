@@ -58,6 +58,7 @@ internal static class PrivacyChecks
     {
         Click(panel.TabSettings);
         panel.GoogleSwitch.IsChecked = true;
+        Check(!panel.BriefingButton.IsEnabled && !panel.BriefingHost.IsVisible, "Google pauses the local briefing");
         Check(!panel.GoogleSetup.IsVisible && panel.GooglePermissions.IsVisible && panel.ConnectButton.IsEnabled && panel.EmailButton.IsEnabled,
             "client import unlocks Google");
         panel.GoogleEmail.Text = "alex@example.test";

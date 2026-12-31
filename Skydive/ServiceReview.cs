@@ -51,6 +51,7 @@ public partial class SkydiveView
         LiveModelInput.Text = prefs.Skydive.LiveModel;
         LiveService.Visibility = SelectedProvider == "Gemini" ? Visibility.Visible : Visibility.Collapsed;
         RefreshServiceBadge();
+        RefreshPlanControls();
         KeyInput.Clear();
         bool local = SelectedProvider == "Local";
         ApiSettings.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
